@@ -2,6 +2,7 @@
 <html lang="ja">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>AutoStudio | AIテロップ動画ジェネレーター (WebCodecs爆速版)</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
@@ -105,7 +106,7 @@
                     <div class="w-full bg-[#010409] rounded-full h-2.5 border border-[#30363d] overflow-hidden">
                         <div id="exportProgressBar" class="bg-[#8957e5] h-2.5 transition-all duration-75" style="width: 0%"></div>
                     </div>
-                    <div id="exportProgressText" class="text-xs text-[#79c0ff] mt-1 font-mono">0%</div>
+                    <div id="exportProgressText" class="text-xs text-[#79c0ff] mt-1 font-mono whitespace-pre-wrap">0%</div>
                 </div>
             </div>
         </div>
@@ -278,7 +279,11 @@
     }
 
     ui.startBtn.addEventListener('click', async () => {
-        if (!ui.mediaInput.files.length) { alert('ファイルを選択してください！'); return; }
+        if (!ui.mediaInput.files.length) {
+            ui.aiStatus.classList.remove('hidden');
+            ui.aiStatus.innerText = "⚠️ 先に動画または音声ファイルを選択してください！";
+            return;
+        }
         
         ui.startBtn.disabled = true;
         ui.aiStatus.classList.remove('hidden');
@@ -532,20 +537,40 @@
         });
     }
 
+    async function resampleAudioBuffer(audioBuffer, targetSampleRate = 48000) {
+        const numChannels = Math.min(2, audioBuffer.numberOfChannels);
+        if (audioBuffer.sampleRate === targetSampleRate && audioBuffer.numberOfChannels === numChannels) {
+            return audioBuffer;
+        }
+        const length = Math.max(1, Math.ceil(audioBuffer.duration * targetSampleRate));
+        const offlineCtx = new OfflineAudioContext(numChannels, length, targetSampleRate);
+        const source = offlineCtx.createBufferSource();
+        source.buffer = audioBuffer;
+        source.connect(offlineCtx.destination);
+        source.start(0);
+        return await offlineCtx.startRendering();
+    }
+
     // ⚡ WebCodecs 爆速書き出し
     ui.exportBtn.addEventListener('click', async () => {
         if(isExporting) return;
-        if(!window.VideoEncoder || !window.AudioEncoder) { alert('WebCodecs非対応ブラウザです（Chrome / Edge推奨）'); return; }
+        ui.exportProgressWrap.classList.remove('hidden');
+
+        if(!window.VideoEncoder || !window.AudioEncoder) {
+            ui.exportProgressText.innerText = '❌ WebCodecs非対応ブラウザです（Chrome / Edge推奨）';
+            return;
+        }
         if(!ui.mediaPlayer.src) return;
 
         isExporting = true;
         ui.mediaPlayer.pause();
         ui.exportBtn.disabled = true;
         ui.exportBtn.innerText = "⚡ WebCodecs 爆速エンコード中...";
-        ui.exportProgressWrap.classList.remove('hidden');
         ui.exportProgressBar.style.width = '0%';
 
         const tStart = performance.now();
+        let videoEncoder = null;
+        let audioEncoder = null;
 
         try {
             if (!decodedAudioBuf) {
@@ -555,54 +580,80 @@
                 await ac.close();
             }
 
+            ui.exportProgressText.innerText = "音声を48000Hzに最適化中...";
+            const resampledBuffer = await resampleAudioBuffer(decodedAudioBuf, 48000);
+
             const fps = parseInt(ui.exportFps.value, 10) || 30;
             const width = ui.canvas.width;
             const height = ui.canvas.height;
-            const duration = decodedAudioBuf.duration || ui.mediaPlayer.duration;
+            const duration = resampledBuffer.duration || ui.mediaPlayer.duration;
             const totalFrames = Math.max(1, Math.ceil(duration * fps));
             const frameDurationUs = Math.round(1_000_000 / fps);
-            const sampleRate = decodedAudioBuf.sampleRate;
-            const numChannels = Math.min(2, decodedAudioBuf.numberOfChannels);
+            const sampleRate = resampledBuffer.sampleRate;
+            const numChannels = resampledBuffer.numberOfChannels;
+
+            // 映像コーデック対応チェック
+            let videoConfig = { codec: 'avc1.640028', width, height, bitrate: 5_000_000, framerate: fps };
+            if (!(await VideoEncoder.isConfigSupported(videoConfig)).supported) {
+                videoConfig.codec = 'avc1.42001E';
+                if (!(await VideoEncoder.isConfigSupported(videoConfig)).supported) {
+                    throw new Error('このブラウザはMP4 (H.264) の書き出しに対応していません。');
+                }
+            }
+
+            // 音声コーデック対応チェック（AAC優先、非対応時はOpusへフォールバック）
+            const aacConfig = { codec: 'mp4a.40.2', numberOfChannels: numChannels, sampleRate, bitrate: 128_000 };
+            const opusConfig = { codec: 'opus', numberOfChannels: numChannels, sampleRate, bitrate: 128_000 };
+            let audioConfig = null;
+            let muxerAudioCodec = 'aac';
+
+            if ((await AudioEncoder.isConfigSupported(aacConfig)).supported) {
+                audioConfig = aacConfig;
+                muxerAudioCodec = 'aac';
+            } else if ((await AudioEncoder.isConfigSupported(opusConfig)).supported) {
+                audioConfig = opusConfig;
+                muxerAudioCodec = 'opus';
+            } else {
+                throw new Error('このブラウザはWebCodecsでの音声エンコード（AAC / Opus）に対応していません。');
+            }
 
             const muxer = new Muxer({
                 target: new ArrayBufferTarget(),
                 video: { codec: 'avc', width, height },
-                audio: { codec: 'aac', numberOfChannels: numChannels, sampleRate },
+                audio: { codec: muxerAudioCodec, numberOfChannels: numChannels, sampleRate },
                 fastStart: 'in-memory'
             });
 
-            const videoEncoder = new VideoEncoder({
+            let encodeError = null;
+
+            videoEncoder = new VideoEncoder({
                 output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
-                error: (e) => console.error('VideoEncoder error:', e)
+                error: (e) => {
+                    console.error('VideoEncoder error:', e);
+                    if (!encodeError) encodeError = new Error('映像エンコードエラー: ' + (e.message || e));
+                }
             });
+            videoEncoder.configure(videoConfig);
 
-            videoEncoder.configure({
-                codec: 'avc1.640028',
-                width,
-                height,
-                bitrate: 5_000_000,
-                framerate: fps
-            });
-
-            const audioEncoder = new AudioEncoder({
+            audioEncoder = new AudioEncoder({
                 output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
-                error: (e) => console.error('AudioEncoder error:', e)
+                error: (e) => {
+                    console.error('AudioEncoder error:', e);
+                    if (!encodeError) encodeError = new Error('音声エンコードエラー: ' + (e.message || e));
+                }
             });
+            audioEncoder.configure(audioConfig);
 
-            audioEncoder.configure({
-                codec: 'mp4a.40.2',
-                numberOfChannels: numChannels,
-                sampleRate,
-                bitrate: 128_000
-            });
-
-            // 1. 音声を一括エンコード
-            const ch0 = decodedAudioBuf.getChannelData(0);
-            const ch1 = numChannels > 1 ? decodedAudioBuf.getChannelData(1) : ch0;
+            // 1. 音声を一括エンコード（20msチャンク分割）
+            const ch0 = resampledBuffer.getChannelData(0);
+            const ch1 = numChannels > 1 ? resampledBuffer.getChannelData(1) : ch0;
             const totalSamples = ch0.length;
-            const chunkSamples = sampleRate;
+            const chunkSamples = Math.floor(sampleRate * 0.02);
 
             for (let offset = 0; offset < totalSamples; offset += chunkSamples) {
+                if (encodeError) throw encodeError;
+                if (audioEncoder.state !== 'configured') throw new Error('音声エンコーダが予期せず閉じられました。');
+
                 const frames = Math.min(chunkSamples, totalSamples - offset);
                 const planar = new Float32Array(frames * numChannels);
                 planar.set(ch0.subarray(offset, offset + frames), 0);
@@ -623,6 +674,9 @@
 
             // 2. 全フレームを高速シーク＆テロップ描画してエンコード
             for (let f = 0; f < totalFrames; f++) {
+                if (encodeError) throw encodeError;
+                if (videoEncoder.state !== 'configured') throw new Error('映像エンコーダが予期せず閉じられました。');
+
                 const t = Math.min(duration, f / fps);
                 await seekVideoExact(ui.mediaPlayer, t);
                 renderFrameAt(t);
@@ -645,10 +699,15 @@
                 }
             }
 
-            await videoEncoder.flush();
-            await audioEncoder.flush();
-            videoEncoder.close();
-            audioEncoder.close();
+            if (encodeError) throw encodeError;
+
+            if (videoEncoder.state === 'configured') await videoEncoder.flush();
+            if (audioEncoder.state === 'configured') await audioEncoder.flush();
+
+            if (encodeError) throw encodeError;
+
+            if (videoEncoder.state !== 'closed') videoEncoder.close();
+            if (audioEncoder.state !== 'closed') audioEncoder.close();
             muxer.finalize();
 
             const { buffer } = muxer.target;
@@ -664,8 +723,11 @@
             ui.exportProgressBar.style.width = '100%';
             ui.exportProgressText.innerText = `✅ 完了！ (${elapsed}秒で爆速書き出し成功)`;
         } catch (err) {
-            alert('書き出しエラー: ' + err.message);
+            console.error(err);
+            ui.exportProgressText.innerText = '❌ 書き出しエラー: ' + err.message;
         } finally {
+            try { if (videoEncoder && videoEncoder.state !== 'closed') videoEncoder.close(); } catch (_) {}
+            try { if (audioEncoder && audioEncoder.state !== 'closed') audioEncoder.close(); } catch (_) {}
             isExporting = false;
             ui.exportBtn.disabled = false;
             ui.exportBtn.innerText = "⚡ WebCodecsで爆速MP4書き出し";
