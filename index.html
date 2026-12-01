@@ -4,6 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>AutoStudio | AIテロップ動画ジェネレーター (WebCodecs爆速版)</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=DotGothic16&family=Hachi+Maru+Pop&family=M+PLUS+Rounded+1c:wght@400;700;800&family=Noto+Sans+JP:wght@400;700;900&family=Noto+Serif+JP:wght@400;700;900&family=Reggae+One&family=RocknRoll+One&family=Zen+Maru+Gothic:wght@400;700;900&display=swap" rel="stylesheet">
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
         body { background-color: #0d1117; color: #c9d1d9; font-family: sans-serif; }
@@ -32,10 +35,19 @@
                     <div>
                         <label class="block mb-1 text-xs">フォント種類</label>
                         <select id="def-font" class="input-ui !py-1 text-xs">
-                            <option value="sans-serif">ゴシック (Sans-serif)</option>
-                            <option value="serif">明朝体 (Serif)</option>
+                            <option value="'Noto Sans JP', sans-serif">Noto Sans JP（標準ゴシック）</option>
+                            <option value="'M PLUS Rounded 1c', sans-serif">M PLUS 丸ゴシック（ゆっくり定番）</option>
+                            <option value="'Zen Maru Gothic', sans-serif">Zen 丸ゴシック（やわらか）</option>
+                            <option value="'Dela Gothic One', sans-serif">デラゴシック（極太・強調）</option>
+                            <option value="'RocknRoll One', sans-serif">ロックンロール One（ポップ・勢い）</option>
+                            <option value="'Reggae One', sans-serif">レゲエOne（ホラー・勢い）</option>
+                            <option value="'Hachi Maru Pop', cursive">はちまるポップ（かわいい手書き）</option>
+                            <option value="'DotGothic16', sans-serif">ドットゴシック16（ゲーム風）</option>
+                            <option value="'Noto Serif JP', serif">Noto Serif JP（明朝体）</option>
+                            <option value="sans-serif">システムゴシック (Sans-serif)</option>
+                            <option value="serif">システム明朝 (Serif)</option>
                             <option value="monospace">等幅 (Monospace)</option>
-                            <option value="'Impact'">インパクト</option>
+                            <option value="'Impact', sans-serif">インパクト (Impact)</option>
                         </select>
                     </div>
                     <div>
@@ -193,6 +205,19 @@
     const ctx = ui.canvas.getContext('2d');
     ui.canvas.width = 1920; 
     ui.canvas.height = 1080;
+
+    // Webフォントの事前ロード補助（選択されたフォントがCanvasで即反映されるようにする）
+    function ensureFontLoaded(fontFamily, weight = 'normal', italic = false, size = 60) {
+        if (!document.fonts) return;
+        const spec = `${italic ? 'italic ' : ''}${weight} ${size}px ${fontFamily}`;
+        if (!document.fonts.check(spec)) {
+            document.fonts.load(spec).catch(() => {});
+        }
+    }
+
+    ui.defFont.addEventListener('change', () => {
+        ensureFontLoaded(ui.defFont.value, ui.defBold.checked ? 'bold' : 'normal', ui.defItalic.checked, parseFloat(ui.defSize.value) || 60);
+    });
 
     function getDefaultStyle() {
         return {
@@ -365,10 +390,19 @@
                         <div>
                             <label class="block mb-1 text-[10px] text-gray-400">フォント種類</label>
                             <select class="input-ui !py-1 text-xs" onchange="updateStyle(${block.id}, 'font', this.value)">
-                                <option value="sans-serif" ${block.style.font==='sans-serif'?'selected':''}>ゴシック (Sans-serif)</option>
-                                <option value="serif" ${block.style.font==='serif'?'selected':''}>明朝体 (Serif)</option>
+                                <option value="'Noto Sans JP', sans-serif" ${block.style.font==="'Noto Sans JP', sans-serif"?'selected':''}>Noto Sans JP（標準ゴシック）</option>
+                                <option value="'M PLUS Rounded 1c', sans-serif" ${block.style.font==="'M PLUS Rounded 1c', sans-serif"?'selected':''}>M PLUS 丸ゴシック（ゆっくり定番）</option>
+                                <option value="'Zen Maru Gothic', sans-serif" ${block.style.font==="'Zen Maru Gothic', sans-serif"?'selected':''}>Zen 丸ゴシック（やわらか）</option>
+                                <option value="'Dela Gothic One', sans-serif" ${block.style.font==="'Dela Gothic One', sans-serif"?'selected':''}>デラゴシック（極太・強調）</option>
+                                <option value="'RocknRoll One', sans-serif" ${block.style.font==="'RocknRoll One', sans-serif"?'selected':''}>ロックンロール One（ポップ・勢い）</option>
+                                <option value="'Reggae One', sans-serif" ${block.style.font==="'Reggae One', sans-serif"?'selected':''}>レゲエOne（ホラー・勢い）</option>
+                                <option value="'Hachi Maru Pop', cursive" ${block.style.font==="'Hachi Maru Pop', cursive"?'selected':''}>はちまるポップ（かわいい手書き）</option>
+                                <option value="'DotGothic16', sans-serif" ${block.style.font==="'DotGothic16', sans-serif"?'selected':''}>ドットゴシック16（ゲーム風）</option>
+                                <option value="'Noto Serif JP', serif" ${block.style.font==="'Noto Serif JP', serif"?'selected':''}>Noto Serif JP（明朝体）</option>
+                                <option value="sans-serif" ${block.style.font==='sans-serif'?'selected':''}>システムゴシック (Sans-serif)</option>
+                                <option value="serif" ${block.style.font==='serif'?'selected':''}>システム明朝 (Serif)</option>
                                 <option value="monospace" ${block.style.font==='monospace'?'selected':''}>等幅 (Monospace)</option>
-                                <option value="'Impact'" ${block.style.font==="'Impact'"?'selected':''}>インパクト</option>
+                                <option value="'Impact', sans-serif" ${block.style.font==="'Impact', sans-serif" || block.style.font==="'Impact'"?'selected':''}>インパクト (Impact)</option>
                             </select>
                         </div>
                         <div>
@@ -406,8 +440,13 @@
     window.updateBlock = (id, key, val) => { const b = blocks.find(x => x.id === id); if(b) b[key] = (key === 'start' || key === 'end') ? parseFloat(val) : val; };
     window.updateStyle = (id, key, val) => { 
         const b = blocks.find(x => x.id === id); 
-        if(b) b.style[key] = (key === 'bold' || key === 'italic' || key === 'underline' || key === 'strikethrough') ? val : 
-                             (key === 'size' || key === 'strokeWidth' || key === 'outerStrokeWidth' || key === 'shadowBlur' || key === 'x' || key === 'y') ? parseFloat(val) : val; 
+        if(b) {
+            b.style[key] = (key === 'bold' || key === 'italic' || key === 'underline' || key === 'strikethrough') ? val : 
+                           (key === 'size' || key === 'strokeWidth' || key === 'outerStrokeWidth' || key === 'shadowBlur' || key === 'x' || key === 'y') ? parseFloat(val) : val;
+            if (key === 'font' || key === 'bold' || key === 'italic' || key === 'size') {
+                ensureFontLoaded(b.style.font, b.style.bold ? 'bold' : 'normal', b.style.italic, b.style.size);
+            }
+        }
     };
     window.toggleOverride = (id, checked) => {
         const b = blocks.find(x => x.id === id);
@@ -447,8 +486,9 @@
             const fontItalic = style.italic ? 'italic ' : '';
             const fontWeight = style.bold ? 'bold ' : 'normal ';
             const fontSize = style.size || 60;
-            const fontFamily = style.font || 'sans-serif';
+            const fontFamily = style.font || "'Noto Sans JP', sans-serif";
 
+            ensureFontLoaded(fontFamily, style.bold ? 'bold' : 'normal', style.italic, fontSize);
             ctx.font = `${fontItalic}${fontWeight}${fontSize}px ${fontFamily}`;
             ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
             ctx.lineJoin = 'round';
@@ -581,6 +621,9 @@
             }
 
             ui.exportProgressText.innerText = "音声を48000Hzに最適化中...";
+            if (document.fonts && document.fonts.ready) {
+                await document.fonts.ready;
+            }
             const resampledBuffer = await resampleAudioBuffer(decodedAudioBuf, 48000);
 
             const fps = parseInt(ui.exportFps.value, 10) || 30;
