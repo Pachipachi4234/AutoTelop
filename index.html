@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>AutoStudio | AIテロップ動画ジェネレーター (WebCodecs爆速版)</title>
+    <title>AutoStudio | AIテロップ動画ジェネレーター</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=DotGothic16&family=Hachi+Maru+Pop&family=M+PLUS+Rounded+1c:wght@400;700;800&family=Noto+Sans+JP:wght@400;700;900&family=Noto+Serif+JP:wght@400;700;900&family=Reggae+One&family=RocknRoll+One&family=Zen+Maru+Gothic:wght@400;700;900&display=swap" rel="stylesheet">
@@ -19,8 +19,8 @@
 </head>
 <body class="min-h-screen p-6 space-y-6 max-w-6xl mx-auto">
     <header class="border-b border-[#30363d] pb-4">
-        <h1 class="text-3xl font-bold text-[#58a6ff]">AutoStudio <span class="text-sm font-normal text-gray-400">by YuJitsu · WebCodecs Turbo</span></h1>
-        <p class="text-[#8b949e] mt-2">AIで自動文字起こしを行い、WebCodecs（GPU直接エンコード）で待ち時間なく爆速MP4動画を書き出します。</p>
+        <h1 class="text-3xl font-bold text-[#58a6ff]">AutoStudio <span class="text-sm font-normal text-gray-400">by YuJitsu · 15 Animations Turbo</span></h1>
+        <p class="text-[#8b949e] mt-2">AIで自動文字起こしを行い、選べる15種類の多彩なアニメーション（登場・ループ・退場・重ねがけ対応）とWebCodecsで爆速MP4動画を書き出します。</p>
     </header>
 
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -51,16 +51,37 @@
                         </select>
                     </div>
                     <div>
-                        <label class="block mb-1 text-xs">アニメーション</label>
-                        <select id="def-anim" class="input-ui !py-1 text-xs">
-                            <option value="none">なし (パッと表示)</option>
-                            <option value="fade">フェードイン</option>
-                            <option value="slide-up">下からスライド</option>
-                            <option value="typewriter">タイピング風</option>
-                            <option value="zoom-in">ズームイン</option>
-                        </select>
+                        <label class="block mb-1 text-xs">アニメーション概要</label>
+                        <p class="text-[10px] text-gray-400">下の詳細を開いて45種を設定</p>
                     </div>
                 </div>
+
+                <!-- アニメーション設定エリア（折りたたみ・アコーディオン形式） -->
+                <details class="mb-4 bg-[#010409] border border-[#30363d] rounded-lg p-2 group">
+                    <summary class="cursor-pointer text-xs font-bold text-[#79c0ff] flex justify-between items-center select-none">
+                        <span>🎬 アニメーション詳細設定 (15種×3カテゴリ・重ねがけ)</span>
+                        <span class="text-gray-400 group-open:rotate-180 transition-transform">▼</span>
+                    </summary>
+                    <div class="mt-3 space-y-3 pt-2 border-t border-[#30363d] text-xs">
+                        <div class="grid grid-cols-2 gap-2 bg-[#161b22] p-2 rounded">
+                            <div><label class="block text-[10px] mb-1">強さ: <span id="def-int-val">1.0</span></label><input type="range" id="def-anim-intensity" min="0.2" max="3.0" step="0.1" value="1.0" class="w-full"></div>
+                            <div><label class="block text-[10px] mb-1">時間: <span id="def-dur-val">0.5</span>s</label><input type="range" id="def-anim-duration" min="0.1" max="2.0" step="0.1" value="0.5" class="w-full"></div>
+                        </div>
+
+                        <div>
+                            <label class="block font-bold text-[#79c0ff] mb-1">① 登場アニメーション (複数選択)</label>
+                            <div id="def-entrance-checkboxes" class="grid grid-cols-2 gap-1 max-h-28 overflow-y-auto pr-1"></div>
+                        </div>
+                        <div>
+                            <label class="block font-bold text-[#79c0ff] mb-1">② ループアニメーション (常時)</label>
+                            <div id="def-loop-checkboxes" class="grid grid-cols-2 gap-1 max-h-28 overflow-y-auto pr-1"></div>
+                        </div>
+                        <div>
+                            <label class="block font-bold text-[#79c0ff] mb-1">③ 退場アニメーション (複数選択)</label>
+                            <div id="def-exit-checkboxes" class="grid grid-cols-2 gap-1 max-h-28 overflow-y-auto pr-1"></div>
+                        </div>
+                    </div>
+                </details>
 
                 <div class="grid grid-cols-4 gap-2 mb-3 text-xs bg-[#010409] p-2 rounded border border-[#30363d]">
                     <label class="flex items-center gap-1"><input type="checkbox" id="def-bold" checked> 太字</label>
@@ -161,6 +182,60 @@
     import { Muxer, ArrayBufferTarget } from 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/+esm';
     env.allowLocalModels = false;
 
+    const ENTRANCE_ANIMS = [
+        { id: 'fade', name: 'フェードイン' },
+        { id: 'slide-up', name: '下からスライド' },
+        { id: 'slide-down', name: '上からスライド' },
+        { id: 'slide-left', name: '左からスライド' },
+        { id: 'slide-right', name: '右からスライド' },
+        { id: 'zoom-in', name: 'ズームイン' },
+        { id: 'zoom-out', name: 'ズームアウト' },
+        { id: 'bounce-in', name: 'バウンスイン' },
+        { id: 'spin-in', name: '回転イン' },
+        { id: 'flip-in', name: 'フリップイン' },
+        { id: 'blur-in', name: 'ブラー解除イン' },
+        { id: 'typewriter', name: 'タイピング風' },
+        { id: 'drop-in', name: '上から落下' },
+        { id: 'stretch-in', name: '引き伸ばし登場' },
+        { id: 'elastic-in', name: '弾性バネ登場' }
+    ];
+
+    const LOOP_ANIMS = [
+        { id: 'float', name: '上下ふわふわ浮遊' },
+        { id: 'shake', name: '小刻みシェイク' },
+        { id: 'pulse', name: '脈動パルス' },
+        { id: 'glow', name: 'ネオン発光' },
+        { id: 'wave', name: '波打ちウェーブ' },
+        { id: 'spin-slow', name: 'ゆっくり回転' },
+        { id: 'skew-swing', name: '傾きスイング' },
+        { id: 'color-shift', name: 'カラーレインボー' },
+        { id: 'heartbeat', name: 'ハートビート' },
+        { id: 'jiggle', name: 'ぶるぶるジグル' },
+        { id: 'glitch-micro', name: 'マイクログリッチ' },
+        { id: 'breath', name: '呼吸ブレス' },
+        { id: 'pendulum', name: '振り子スイング' },
+        { id: 'wave-scale', name: '伸縮ウェーブ' },
+        { id: 'float-side', name: '左右ゆらゆら' }
+    ];
+
+    const EXIT_ANIMS = [
+        { id: 'fade-out', name: 'フェードアウト' },
+        { id: 'slide-up-out', name: '上へスライド退場' },
+        { id: 'slide-down-out', name: '下へスライド退場' },
+        { id: 'slide-left-out', name: '左へスライド退場' },
+        { id: 'slide-right-out', name: '右へスライド退場' },
+        { id: 'zoom-out-fade', name: 'ズームアウト退場' },
+        { id: 'zoom-in-out', name: '急拡大消滅' },
+        { id: 'bounce-out', name: '弾んで退場' },
+        { id: 'spin-out', name: '回転退場' },
+        { id: 'flip-out', name: 'フリップアウト' },
+        { id: 'blur-out', name: 'ブラーボケ消滅' },
+        { id: 'shatter-out', name: '粉砕フェード' },
+        { id: 'drop-out', name: '落下退場' },
+        { id: 'compress-out', name: '圧縮消滅' },
+        { id: 'elastic-out', name: 'バネ収縮退場' }
+    ];
+
     let blocks = [];
     let blockIdCounter = 0;
     let isExporting = false;
@@ -169,7 +244,14 @@
 
     const ui = {
         defFont: document.getElementById('def-font'),
-        defAnim: document.getElementById('def-anim'),
+        defIntensity: document.getElementById('def-anim-intensity'),
+        defDuration: document.getElementById('def-anim-duration'),
+        defIntVal: document.getElementById('def-int-val'),
+        defDurVal: document.getElementById('def-dur-val'),
+        defEntranceCheckboxes: document.getElementById('def-entrance-checkboxes'),
+        defLoopCheckboxes: document.getElementById('def-loop-checkboxes'),
+        defExitCheckboxes: document.getElementById('def-exit-checkboxes'),
+
         defBold: document.getElementById('def-bold'),
         defItalic: document.getElementById('def-italic'),
         defUnderline: document.getElementById('def-underline'),
@@ -206,7 +288,16 @@
     ui.canvas.width = 1920; 
     ui.canvas.height = 1080;
 
-    // Webフォントの事前ロード補助（選択されたフォントがCanvasで即反映されるようにする）
+    function initDefaultCheckboxes() {
+        ui.defEntranceCheckboxes.innerHTML = ENTRANCE_ANIMS.map(a => `<label class="flex items-center gap-1 text-[11px]"><input type="checkbox" name="def-entrance" value="${a.id}"> ${a.name}</label>`).join('');
+        ui.defLoopCheckboxes.innerHTML = LOOP_ANIMS.map(a => `<label class="flex items-center gap-1 text-[11px]"><input type="checkbox" name="def-loop" value="${a.id}"> ${a.name}</label>`).join('');
+        ui.defExitCheckboxes.innerHTML = EXIT_ANIMS.map(a => `<label class="flex items-center gap-1 text-[11px]"><input type="checkbox" name="def-exit" value="${a.id}"> ${a.name}</label>`).join('');
+    }
+    initDefaultCheckboxes();
+
+    ui.defIntensity.addEventListener('input', () => { ui.defIntVal.innerText = ui.defIntensity.value; });
+    ui.defDuration.addEventListener('input', () => { ui.defDurVal.innerText = ui.defDuration.value; });
+
     function ensureFontLoaded(fontFamily, weight = 'normal', italic = false, size = 60) {
         if (!document.fonts) return;
         const spec = `${italic ? 'italic ' : ''}${weight} ${size}px ${fontFamily}`;
@@ -215,14 +306,18 @@
         }
     }
 
-    ui.defFont.addEventListener('change', () => {
-        ensureFontLoaded(ui.defFont.value, ui.defBold.checked ? 'bold' : 'normal', ui.defItalic.checked, parseFloat(ui.defSize.value) || 60);
-    });
-
     function getDefaultStyle() {
+        const entrances = Array.from(document.querySelectorAll('input[name="def-entrance"]:checked')).map(cb => cb.value);
+        const loops = Array.from(document.querySelectorAll('input[name="def-loop"]:checked')).map(cb => cb.value);
+        const exits = Array.from(document.querySelectorAll('input[name="def-exit"]:checked')).map(cb => cb.value);
+
         return {
             font: ui.defFont.value,
-            anim: ui.defAnim.value,
+            entrances: entrances.length > 0 ? entrances : ['fade'],
+            loops: loops,
+            exits: exits.length > 0 ? exits : ['fade-out'],
+            intensity: parseFloat(ui.defIntensity.value) || 1.0,
+            duration: parseFloat(ui.defDuration.value) || 0.5,
             bold: ui.defBold.checked,
             italic: ui.defItalic.checked,
             underline: ui.defUnderline.checked,
@@ -361,6 +456,22 @@
         }
     });
 
+    const fontOptionsHTML = `
+        <option value="'Noto Sans JP', sans-serif">Noto Sans JP（標準ゴシック）</option>
+        <option value="'M PLUS Rounded 1c', sans-serif">M PLUS 丸ゴシック（ゆっくり定番）</option>
+        <option value="'Zen Maru Gothic', sans-serif">Zen 丸ゴシック（やわらか）</option>
+        <option value="'Dela Gothic One', sans-serif">デラゴシック（極太・強調）</option>
+        <option value="'RocknRoll One', sans-serif">ロックンロール One（ポップ・勢い）</option>
+        <option value="'Reggae One', sans-serif">レゲエOne（ホラー・勢い）</option>
+        <option value="'Hachi Maru Pop', cursive">はちまるポップ（かわいい手書き）</option>
+        <option value="'DotGothic16', sans-serif">ドットゴシック16（ゲーム風）</option>
+        <option value="'Noto Serif JP', serif">Noto Serif JP（明朝体）</option>
+        <option value="sans-serif">システムゴシック (Sans-serif)</option>
+        <option value="serif">システム明朝 (Serif)</option>
+        <option value="monospace">等幅 (Monospace)</option>
+        <option value="'Impact', sans-serif">インパクト (Impact)</option>
+    `;
+
     function renderBlocksUI() {
         ui.blocksContainer.innerHTML = '';
         if (blocks.length === 0) {
@@ -371,6 +482,27 @@
         blocks.forEach((block, index) => {
             const el = document.createElement('div');
             el.className = "bg-[#010409] border border-[#30363d] rounded-lg p-3";
+
+            const fontOptions = fontOptionsHTML.replace(
+                new RegExp(`value="${block.style.font.replace(/"/g, '&quot;')}"`),
+                `value="${block.style.font.replace(/"/g, '&quot;')}" selected`
+            );
+
+            const entranceChecks = ENTRANCE_ANIMS.map(a => {
+                const checked = block.style.entrances.includes(a.id) ? 'checked' : '';
+                return `<label class="flex items-center gap-1 text-[11px]"><input type="checkbox" value="${a.id}" ${checked} onchange="updateAnimMulti(${block.id}, 'entrances', this)"> ${a.name}</label>`;
+            }).join('');
+
+            const loopChecks = LOOP_ANIMS.map(a => {
+                const checked = block.style.loops.includes(a.id) ? 'checked' : '';
+                return `<label class="flex items-center gap-1 text-[11px]"><input type="checkbox" value="${a.id}" ${checked} onchange="updateAnimMulti(${block.id}, 'loops', this)"> ${a.name}</label>`;
+            }).join('');
+
+            const exitChecks = EXIT_ANIMS.map(a => {
+                const checked = block.style.exits.includes(a.id) ? 'checked' : '';
+                return `<label class="flex items-center gap-1 text-[11px]"><input type="checkbox" value="${a.id}" ${checked} onchange="updateAnimMulti(${block.id}, 'exits', this)"> ${a.name}</label>`;
+            }).join('');
+
             el.innerHTML = `
                 <div class="flex gap-2 items-center mb-2">
                     <span class="text-xs bg-[#238636] px-2 py-1 rounded text-white font-bold">#${index+1}</span>
@@ -386,30 +518,32 @@
                 <textarea class="input-ui w-full h-16 text-sm" onchange="updateBlock(${block.id}, 'text', this.value)">${block.text}</textarea>
                 
                 <div id="style-panel-${block.id}" class="mt-2 p-3 bg-[#161b22] rounded border border-[#30363d] text-xs ${block.override ? 'block' : 'hidden'}">
-                    <div class="grid grid-cols-2 gap-2 mb-2">
+                    <div class="grid grid-cols-3 gap-2 mb-3">
                         <div>
-                            <label class="block mb-1 text-[10px] text-gray-400">フォント種類</label>
-                            <select class="input-ui !py-1 text-xs" onchange="updateStyle(${block.id}, 'font', this.value)">
-                                <option value="'Noto Sans JP', sans-serif" ${block.style.font==="'Noto Sans JP', sans-serif"?'selected':''}>Noto Sans JP（標準ゴシック）</option>
-                                <option value="'M PLUS Rounded 1c', sans-serif" ${block.style.font==="'M PLUS Rounded 1c', sans-serif"?'selected':''}>M PLUS 丸ゴシック（ゆっくり定番）</option>
-                                <option value="'Zen Maru Gothic', sans-serif" ${block.style.font==="'Zen Maru Gothic', sans-serif"?'selected':''}>Zen 丸ゴシック（やわらか）</option>
-                                <option value="'Dela Gothic One', sans-serif" ${block.style.font==="'Dela Gothic One', sans-serif"?'selected':''}>デラゴシック（極太・強調）</option>
-                                <option value="'RocknRoll One', sans-serif" ${block.style.font==="'RocknRoll One', sans-serif"?'selected':''}>ロックンロール One（ポップ・勢い）</option>
-                                <option value="'Reggae One', sans-serif" ${block.style.font==="'Reggae One', sans-serif"?'selected':''}>レゲエOne（ホラー・勢い）</option>
-                                <option value="'Hachi Maru Pop', cursive" ${block.style.font==="'Hachi Maru Pop', cursive"?'selected':''}>はちまるポップ（かわいい手書き）</option>
-                                <option value="'DotGothic16', sans-serif" ${block.style.font==="'DotGothic16', sans-serif"?'selected':''}>ドットゴシック16（ゲーム風）</option>
-                                <option value="'Noto Serif JP', serif" ${block.style.font==="'Noto Serif JP', serif"?'selected':''}>Noto Serif JP（明朝体）</option>
-                                <option value="sans-serif" ${block.style.font==='sans-serif'?'selected':''}>システムゴシック (Sans-serif)</option>
-                                <option value="serif" ${block.style.font==='serif'?'selected':''}>システム明朝 (Serif)</option>
-                                <option value="monospace" ${block.style.font==='monospace'?'selected':''}>等幅 (Monospace)</option>
-                                <option value="'Impact', sans-serif" ${block.style.font==="'Impact', sans-serif" || block.style.font==="'Impact'"?'selected':''}>インパクト (Impact)</option>
-                            </select>
+                            <label class="block mb-1 text-[10px] text-gray-400">フォント</label>
+                            <select class="input-ui !py-1 text-xs" onchange="updateStyle(${block.id}, 'font', this.value)">${fontOptions}</select>
                         </div>
                         <div>
-                            <label class="block mb-1 text-[10px] text-gray-400">文字サイズ</label>
-                            <input type="number" class="input-ui !py-1" value="${block.style.size}" onchange="updateStyle(${block.id}, 'size', this.value)">
+                            <label class="block mb-1 text-[10px] text-gray-400">強さ: <span id="int-val-${block.id}">${block.style.intensity}</span></label>
+                            <input type="range" min="0.2" max="3.0" step="0.1" value="${block.style.intensity}" class="w-full" oninput="updateStyle(${block.id}, 'intensity', this.value); document.getElementById('int-val-${block.id}').innerText=this.value">
+                        </div>
+                        <div>
+                            <label class="block mb-1 text-[10px] text-gray-400">時間: <span id="dur-val-${block.id}">${block.style.duration}</span>s</label>
+                            <input type="range" min="0.1" max="2.0" step="0.1" value="${block.style.duration}" class="w-full" oninput="updateStyle(${block.id}, 'duration', this.value); document.getElementById('dur-val-${block.id}').innerText=this.value">
                         </div>
                     </div>
+
+                    <details class="mb-3 bg-[#010409] border border-[#30363d] rounded p-2 group">
+                        <summary class="cursor-pointer text-[11px] font-bold text-[#79c0ff] flex justify-between items-center select-none">
+                            <span>🎬 ブロック別アニメーション詳細設定</span>
+                            <span class="text-gray-400 group-open:rotate-180 transition-transform">▼</span>
+                        </summary>
+                        <div class="mt-2 space-y-2 pt-2 border-t border-[#30363d]">
+                            <div><label class="block font-bold text-[#79c0ff] text-[10px]">① 登場アニメーション (複数選択)</label><div class="grid grid-cols-2 gap-1 mt-1">${entranceChecks}</div></div>
+                            <div><label class="block font-bold text-[#79c0ff] text-[10px]">② ループアニメーション (常時)</label><div class="grid grid-cols-2 gap-1 mt-1">${loopChecks}</div></div>
+                            <div><label class="block font-bold text-[#79c0ff] text-[10px]">③ 退場アニメーション (複数選択)</label><div class="grid grid-cols-2 gap-1 mt-1">${exitChecks}</div></div>
+                        </div>
+                    </details>
 
                     <div class="grid grid-cols-4 gap-2 mb-2 pb-2 border-b border-[#30363d]">
                         <label><input type="checkbox" ${block.style.bold?'checked':''} onchange="updateStyle(${block.id}, 'bold', this.checked)"> 太字</label>
@@ -442,12 +576,20 @@
         const b = blocks.find(x => x.id === id); 
         if(b) {
             b.style[key] = (key === 'bold' || key === 'italic' || key === 'underline' || key === 'strikethrough') ? val : 
-                           (key === 'size' || key === 'strokeWidth' || key === 'outerStrokeWidth' || key === 'shadowBlur' || key === 'x' || key === 'y') ? parseFloat(val) : val;
+                           (key === 'size' || key === 'strokeWidth' || key === 'outerStrokeWidth' || key === 'shadowBlur' || key === 'x' || key === 'y' || key === 'intensity' || key === 'duration') ? parseFloat(val) : val;
             if (key === 'font' || key === 'bold' || key === 'italic' || key === 'size') {
                 ensureFontLoaded(b.style.font, b.style.bold ? 'bold' : 'normal', b.style.italic, b.style.size);
             }
         }
     };
+    window.updateAnimMulti = (id, category, checkbox) => {
+        const b = blocks.find(x => x.id === id);
+        if (!b) return;
+        const parentDiv = checkbox.closest('div');
+        const checkedBoxes = parentDiv.querySelectorAll('input[type="checkbox"]:checked');
+        b.style[category] = Array.from(checkedBoxes).map(cb => cb.value);
+    };
+
     window.toggleOverride = (id, checked) => {
         const b = blocks.find(x => x.id === id);
         if(b) { b.override = checked; if(checked) b.style = {...getDefaultStyle()}; renderBlocksUI(); }
@@ -473,16 +615,97 @@
         for (const activeBlock of activeBlocks) {
             const style = activeBlock.override ? activeBlock.style : getDefaultStyle();
             const timeIn = t - activeBlock.start;
-            
+            const timeOut = activeBlock.end - t;
+            const blockDuration = activeBlock.end - activeBlock.start;
+            const dur = Math.max(0.1, style.duration || 0.5);
+            const intensity = style.intensity || 1.0;
+
             ctx.save();
-            let alpha = 1.0, yOffset = 0, scale = 1.0, textToDraw = activeBlock.text;
+            let alpha = 1.0, yOffset = 0, xOffset = 0, scale = 1.0, rotateAngle = 0, blurVal = 0;
+            let textToDraw = activeBlock.text;
+            let colorOverride = null;
 
-            if (style.anim === 'fade') { alpha = Math.min(1, timeIn * 3); }
-            else if (style.anim === 'slide-up') { alpha = Math.min(1, timeIn * 3); yOffset = (1 - alpha) * 40; }
-            else if (style.anim === 'typewriter') { const charCount = Math.floor(timeIn * 15); textToDraw = textToDraw.substring(0, Math.min(textToDraw.length, charCount)); }
-            else if (style.anim === 'zoom-in') { alpha = Math.min(1, timeIn * 3); scale = 0.8 + (0.2 * Math.min(1, timeIn * 4)); }
+            // 1. 登場アニメーション (複数重ねがけ対応)
+            if (timeIn < dur && style.entrances && style.entrances.length > 0) {
+                const p = timeIn / dur; // 0 -> 1
+                for (const anim of style.entrances) {
+                    if (anim === 'fade') alpha *= p;
+                    else if (anim === 'slide-up') yOffset += (1 - p) * 50 * intensity;
+                    else if (anim === 'slide-down') yOffset -= (1 - p) * 50 * intensity;
+                    else if (anim === 'slide-left') xOffset -= (1 - p) * 100 * intensity;
+                    else if (anim === 'slide-right') xOffset += (1 - p) * 100 * intensity;
+                    else if (anim === 'zoom-in') scale *= (0.5 + (0.5 * p));
+                    else if (anim === 'zoom-out') scale *= (1.5 - (0.5 * p));
+                    else if (anim === 'bounce-in') scale *= (1 + Math.sin(p * Math.PI * 1.5) * 0.3 * (1 - p) * intensity);
+                    else if (anim === 'spin-in') rotateAngle += (1 - p) * Math.PI * 2 * intensity;
+                    else if (anim === 'flip-in') scale *= Math.cos(p * Math.PI * 0.5);
+                    else if (anim === 'blur-in') blurVal += (1 - p) * 15 * intensity;
+                    else if (anim === 'typewriter') {
+                        const charCount = Math.floor(p * textToDraw.length * (dur / Math.min(dur, blockDuration)));
+                        textToDraw = textToDraw.substring(0, Math.min(textToDraw.length, charCount));
+                    }
+                    else if (anim === 'drop-in') yOffset -= Math.abs(Math.sin(p * Math.PI * 2)) * 60 * (1 - p) * intensity;
+                    else if (anim === 'stretch-in') scale *= (0.2 + 0.8 * p);
+                    else if (anim === 'elastic-in') scale *= (1 + Math.sin(p * Math.PI * 3) * 0.4 * (1 - p));
+                }
+            }
 
-            ctx.globalAlpha = alpha;
+            // 2. 退場アニメーション (複数重ねがけ対応)
+            if (timeOut < dur && style.exits && style.exits.length > 0) {
+                const p = timeOut / dur; // 1 -> 0
+                for (const anim of style.exits) {
+                    if (anim === 'fade-out') alpha *= p;
+                    else if (anim === 'slide-up-out') yOffset -= (1 - p) * 50 * intensity;
+                    else if (anim === 'slide-down-out') yOffset += (1 - p) * 50 * intensity;
+                    else if (anim === 'slide-left-out') xOffset -= (1 - p) * 100 * intensity;
+                    else if (anim === 'slide-right-out') xOffset += (1 - p) * 100 * intensity;
+                    else if (anim === 'zoom-out-fade') scale *= p;
+                    else if (anim === 'zoom-in-out') scale *= (1 + (1 - p) * intensity);
+                    else if (anim === 'bounce-out') scale *= (p * (1 + Math.sin((1-p) * Math.PI) * 0.3));
+                    else if (anim === 'spin-out') rotateAngle += (1 - p) * Math.PI * intensity;
+                    else if (anim === 'flip-out') scale *= Math.sin(p * Math.PI * 0.5);
+                    else if (anim === 'blur-out') blurVal += (1 - p) * 20 * intensity;
+                    else if (anim === 'shatter-out') { alpha *= p; scale *= (1 + (1 - p) * 0.5); }
+                    else if (anim === 'drop-out') yOffset += (1 - p) * 80 * intensity;
+                    else if (anim === 'compress-out') scale *= p;
+                    else if (anim === 'elastic-out') scale *= p;
+                }
+            }
+
+            // 3. ループアニメーション (常時重ねがけ対応)
+            if (style.loops && style.loops.length > 0) {
+                for (const anim of style.loops) {
+                    if (anim === 'float') yOffset += Math.sin(t * 6) * 8 * intensity;
+                    else if (anim === 'shake') { xOffset += (Math.sin(t * 40) * 4 * intensity); yOffset += (Math.cos(t * 35) * 4 * intensity); }
+                    else if (anim === 'pulse') scale *= (1 + Math.sin(t * 8) * 0.08 * intensity);
+                    else if (anim === 'glow') { /* handled via shadowBlur */ }
+                    else if (anim === 'wave') yOffset += Math.sin(t * 8 + baseX * 0.01) * 6 * intensity;
+                    else if (anim === 'spin-slow') rotateAngle += Math.sin(t * 2) * 0.05 * intensity;
+                    else if (anim === 'skew-swing') rotateAngle += Math.sin(t * 5) * 0.08 * intensity;
+                    else if (anim === 'color-shift') {
+                        const hue = Math.floor((t * 100) % 360);
+                        colorOverride = `hsl(${hue}, 100%, 70%)`;
+                    }
+                    else if (anim === 'heartbeat') {
+                        const hb = Math.sin(t * 12);
+                        scale *= (hb > 0 ? 1 + hb * 0.1 * intensity : 1);
+                    }
+                    else if (anim === 'jiggle') scale *= (1 + (Math.random() - 0.5) * 0.05 * intensity);
+                    else if (anim === 'glitch-micro') {
+                        if (Math.random() < 0.2) xOffset += (Math.random() - 0.5) * 10 * intensity;
+                    }
+                    else if (anim === 'breath') scale *= (1 + Math.sin(t * 3) * 0.05 * intensity);
+                    else if (anim === 'pendulum') rotateAngle += Math.sin(t * 4) * 0.1 * intensity;
+                    else if (anim === 'wave-scale') scale *= (1 + Math.sin(t * 7) * 0.07 * intensity);
+                    else if (anim === 'float-side') xOffset += Math.sin(t * 4) * 10 * intensity;
+                }
+            }
+
+            ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+            if (blurVal > 0 && ctx.filter) {
+                ctx.filter = `blur(${blurVal}px)`;
+            }
+
             const fontItalic = style.italic ? 'italic ' : '';
             const fontWeight = style.bold ? 'bold ' : 'normal ';
             const fontSize = style.size || 60;
@@ -495,10 +718,15 @@
             
             const posX = style.x !== undefined ? style.x : 50;
             const posY = style.y !== undefined ? style.y : 88;
-            const baseX = (posX / 100) * ui.canvas.width;
+            const baseX = (posX / 100) * ui.canvas.width + xOffset;
             const baseY = (posY / 100) * ui.canvas.height + yOffset;
 
-            if (scale !== 1.0) { ctx.translate(baseX, baseY); ctx.scale(scale, scale); ctx.translate(-baseX, -baseY); }
+            if (scale !== 1.0 || rotateAngle !== 0) {
+                ctx.translate(baseX, baseY);
+                if (scale !== 1.0) ctx.scale(scale, scale);
+                if (rotateAngle !== 0) ctx.rotate(rotateAngle);
+                ctx.translate(-baseX, -baseY);
+            }
 
             const lines = textToDraw.split('\n');
             const lineHeight = fontSize * 1.3;
@@ -524,13 +752,21 @@
                         ctx.lineWidth = (fontSize * 0.08) + style.strokeWidth;
                         ctx.stroke();
                     } else if (action === 'fill') {
-                        ctx.strokeStyle = style.color;
+                        ctx.strokeStyle = colorOverride || style.color;
                         ctx.lineWidth = fontSize * 0.08;
                         ctx.stroke();
                     }
                 };
 
-                if (style.shadowBlur > 0) { ctx.shadowColor = style.shadowColor; ctx.shadowBlur = style.shadowBlur; }
+                let effectiveBlur = style.shadowBlur;
+                if (style.loops && style.loops.includes('glow')) {
+                    effectiveBlur = Math.max(effectiveBlur, 15 * intensity);
+                }
+                if (effectiveBlur > 0) { 
+                    ctx.shadowColor = style.shadowColor; 
+                    ctx.shadowBlur = effectiveBlur; 
+                }
+
                 if (style.outerStrokeWidth > 0) {
                     ctx.strokeStyle = style.outerStrokeColor;
                     ctx.lineWidth = style.strokeWidth + (style.outerStrokeWidth * 2);
@@ -545,7 +781,7 @@
                     drawDecorations('inner');
                     ctx.shadowBlur = 0;
                 }
-                ctx.fillStyle = style.color;
+                ctx.fillStyle = colorOverride || style.color;
                 ctx.shadowBlur = 0;
                 ctx.fillText(lines[i], baseX, y);
                 drawDecorations('fill');
@@ -635,7 +871,6 @@
             const sampleRate = resampledBuffer.sampleRate;
             const numChannels = resampledBuffer.numberOfChannels;
 
-            // 映像コーデック対応チェック
             let videoConfig = { codec: 'avc1.640028', width, height, bitrate: 5_000_000, framerate: fps };
             if (!(await VideoEncoder.isConfigSupported(videoConfig)).supported) {
                 videoConfig.codec = 'avc1.42001E';
@@ -644,7 +879,6 @@
                 }
             }
 
-            // 音声コーデック対応チェック（AAC優先、非対応時はOpusへフォールバック）
             const aacConfig = { codec: 'mp4a.40.2', numberOfChannels: numChannels, sampleRate, bitrate: 128_000 };
             const opusConfig = { codec: 'opus', numberOfChannels: numChannels, sampleRate, bitrate: 128_000 };
             let audioConfig = null;
@@ -687,7 +921,6 @@
             });
             audioEncoder.configure(audioConfig);
 
-            // 1. 音声を一括エンコード（20msチャンク分割）
             const ch0 = resampledBuffer.getChannelData(0);
             const ch1 = numChannels > 1 ? resampledBuffer.getChannelData(1) : ch0;
             const totalSamples = ch0.length;
@@ -715,7 +948,6 @@
                 audioData.close();
             }
 
-            // 2. 全フレームを高速シーク＆テロップ描画してエンコード
             for (let f = 0; f < totalFrames; f++) {
                 if (encodeError) throw encodeError;
                 if (videoEncoder.state !== 'configured') throw new Error('映像エンコーダが予期せず閉じられました。');
