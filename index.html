@@ -110,12 +110,17 @@
 
             <!-- ② ファイル読み込み & AI実行 -->
             <div class="panel p-4">
-                <h2 class="text-lg font-bold mb-4 text-[#79c0ff]">② AI文字起こし実行（省メモリ版）</h2>
+                <h2 class="text-lg font-bold mb-4 text-[#79c0ff]">② AI文字起こし実行（完全裏側処理版）</h2>
                 <input type="file" id="mediaInput" accept="video/*,audio/*" class="block w-full text-sm text-[#8b949e] file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-semibold file:bg-[#238636] file:text-white hover:file:bg-[#2ea043] cursor-pointer mb-4">
                 
-                <button id="startBtn" class="bg-[#238636] hover:bg-[#2ea043] text-white px-4 py-3 rounded-md font-bold w-full transition disabled:opacity-50">
-                    解析してブロックを生成
-                </button>
+                <div class="flex gap-2">
+                    <button id="startBtn" class="bg-[#238636] hover:bg-[#2ea043] text-white px-4 py-3 rounded-md font-bold flex-1 transition disabled:opacity-50">
+                        解析してブロックを生成
+                    </button>
+                    <button id="cancelAiBtn" class="bg-[#da3633] hover:bg-[#f85149] text-white px-4 py-3 rounded-md font-bold hidden transition">
+                        中断
+                    </button>
+                </div>
 
                 <!-- 解析進捗バー -->
                 <div id="aiProgressWrap" class="hidden mt-3">
@@ -184,9 +189,81 @@
     </div>
 
 <script type="module">
-    import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.16.0';
     import { Muxer, ArrayBufferTarget } from 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/+esm';
-    env.allowLocalModels = false;
+
+    // メインスレッドを絶対に固まらせないためのインラインWeb Workerコード
+    const workerCode = `
+        import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.16.0';
+        env.allowLocalModels = false;
+        env.backends.onnx.wasm.numThreads = 1; // CPU占有によるフリーズ防止
+
+        let transcriber = null;
+
+        self.onmessage = async (e) => {
+            const { type, audioChunk, id } = e.data;
+            try {
+                if (type === 'init') {
+                    if (!transcriber) {
+                        transcriber = await pipeline('automatic-speech-recognition', 'Xenova/whisper-tiny', {
+                            quantized: true
+                        });
+                    }
+                    self.postMessage({ type: 'ready' });
+                } else if (type === 'transcribe') {
+                    if (!transcriber) {
+                        transcriber = await pipeline('automatic-speech-recognition', 'Xenova/whisper-tiny', {
+                            quantized: true
+                        });
+                    }
+                    const res = await transcriber(audioChunk, {
+                        language: 'japanese',
+                        task: 'transcribe',
+                        return_timestamps: true
+                    });
+                    self.postMessage({
+                        type: 'result',
+                        id,
+                        text: (res && res.text) ? res.text.trim() : '',
+                        chunks: (res && Array.isArray(res.chunks)) ? res.chunks : []
+                    });
+                }
+            } catch (err) {
+                self.postMessage({ type: 'error', id, message: err.message || String(err) });
+            }
+        };
+    `;
+
+    let aiWorker = null;
+    let isAiCancelled = false;
+
+    function getOrCreateWorker() {
+        if (!aiWorker) {
+            const blob = new Blob([workerCode], { type: 'application/javascript' });
+            const url = URL.createObjectURL(blob);
+            aiWorker = new Worker(url, { type: 'module' });
+        }
+        return aiWorker;
+    }
+
+    function runWorkerTask(payload, transferables = []) {
+        return new Promise((resolve, reject) => {
+            const worker = getOrCreateWorker();
+            const onMessage = (e) => {
+                if (e.data.type === 'error') {
+                    worker.removeEventListener('message', onMessage);
+                    reject(new Error(e.data.message));
+                } else if (e.data.type === 'ready' && payload.type === 'init') {
+                    worker.removeEventListener('message', onMessage);
+                    resolve();
+                } else if (e.data.type === 'result' && payload.type === 'transcribe' && e.data.id === payload.id) {
+                    worker.removeEventListener('message', onMessage);
+                    resolve({ text: e.data.text, chunks: e.data.chunks });
+                }
+            };
+            worker.addEventListener('message', onMessage);
+            worker.postMessage(payload, transferables);
+        });
+    }
 
     const ENTRANCE_ANIMS = [
         { id: 'fade', name: 'フェードイン' },
@@ -246,7 +323,6 @@
     let blockIdCounter = 0;
     let isExporting = false;
     let hasVideoTrack = false;
-    let cachedTranscriber = null; // AIモデルを再利用してメモリ重複ロードを防ぐ
 
     const ui = {
         defFont: document.getElementById('def-font'),
@@ -272,9 +348,10 @@
         defShadowBlur: document.getElementById('def-shadow-blur'),
         defX: document.getElementById('def-x'),
         defY: document.getElementById('def-y'),
-        
+
         mediaInput: document.getElementById('mediaInput'),
         startBtn: document.getElementById('startBtn'),
+        cancelAiBtn: document.getElementById('cancelAiBtn'),
         aiProgressWrap: document.getElementById('aiProgressWrap'),
         aiProgressBar: document.getElementById('aiProgressBar'),
         aiStatus: document.getElementById('aiStatus'),
@@ -283,7 +360,7 @@
         exportProgressWrap: document.getElementById('exportProgressWrap'),
         exportProgressBar: document.getElementById('exportProgressBar'),
         exportProgressText: document.getElementById('exportProgressText'),
-        
+
         mediaPlayer: document.getElementById('mediaPlayer'),
         canvas: document.getElementById('subtitleCanvas'),
         blocksContainer: document.getElementById('blocksContainer'),
@@ -293,13 +370,71 @@
     };
 
     const ctx = ui.canvas.getContext('2d');
-    ui.canvas.width = 1920; 
+    ui.canvas.width = 1920;
     ui.canvas.height = 1080;
 
     function initDefaultCheckboxes() {
         ui.defEntranceCheckboxes.innerHTML = ENTRANCE_ANIMS.map(a => `<label class="flex items-center gap-1 text-[11px]"><input type="checkbox" name="def-entrance" value="${a.id}"> ${a.name}</label>`).join('');
         ui.defLoopCheckboxes.innerHTML = LOOP_ANIMS.map(a => `<label class="flex items-center gap-1 text-[11px]"><input type="checkbox" name="def-loop" value="${a.id}"> ${a.name}</label>`).join('');
         ui.defExitCheckboxes.innerHTML = EXIT_ANIMS.map(a => `<label class="flex items-center gap-1 text-[11px]"><input type="checkbox" name="def-exit" value="${a.id}"> ${a.name}</label>`).join('');
+    }
+
+    // Whisperの return_timestamps 結果（chunks）を使って実際の音声タイミングにぴったり合わせるヘルパー
+    function buildBlocksFromWhisperResult(result, rangeStart, rangeEnd) {
+        const { text, chunks } = result;
+        const results = [];
+
+        if (chunks && chunks.length > 0) {
+            for (let i = 0; i < chunks.length; i++) {
+                const c = chunks[i];
+                const chunkText = (c.text || '').trim();
+                if (!chunkText) continue;
+
+                const ts = Array.isArray(c.timestamp) ? c.timestamp : [0, null];
+                const relStart = typeof ts[0] === 'number' ? ts[0] : 0;
+                // 終了タイムスタンプがnullの場合は次のチャンクの開始時刻、それもなければ区間の終わりを使用
+                let relEnd;
+                if (typeof ts[1] === 'number') {
+                    relEnd = ts[1];
+                } else if (i + 1 < chunks.length && Array.isArray(chunks[i + 1].timestamp) && typeof chunks[i + 1].timestamp[0] === 'number') {
+                    relEnd = chunks[i + 1].timestamp[0];
+                } else {
+                    relEnd = Math.max(relStart + 0.3, rangeEnd - rangeStart);
+                }
+
+                const absStart = Math.max(rangeStart, rangeStart + relStart);
+                const absEnd = Math.min(rangeEnd, Math.max(absStart + 0.15, rangeStart + relEnd));
+
+                // 1つのチャンク内に複数の句読点文（。！？）が含まれる場合のみ最小限分割
+                const subSentences = chunkText
+                    .replace(/([。！？!?]+)/g, '$1\n')
+                    .split('\n')
+                    .map(s => s.trim())
+                    .filter(s => s.length > 0);
+
+                if (subSentences.length <= 1) {
+                    results.push({ start: absStart, end: absEnd, text: chunkText });
+                } else {
+                    const totalChars = subSentences.reduce((sum, s) => sum + s.length, 0) || 1;
+                    const dur = Math.max(0.2, absEnd - absStart);
+                    let cur = absStart;
+                    for (let j = 0; j < subSentences.length; j++) {
+                        const s = subSentences[j];
+                        const segDur = (j === subSentences.length - 1) ? (absEnd - cur) : dur * (s.length / totalChars);
+                        const nextEnd = Math.min(absEnd, cur + Math.max(0.15, segDur));
+                        results.push({ start: cur, end: nextEnd, text: s });
+                        cur = nextEnd;
+                    }
+                }
+            }
+        }
+
+        // chunksが空だった場合のフォールバック
+        if (results.length === 0 && text) {
+            results.push({ start: rangeStart, end: rangeEnd, text: text.trim() });
+        }
+
+        return results;
     }
     initDefaultCheckboxes();
 
@@ -373,10 +508,22 @@
     ui.seekSlider.addEventListener('input', (e) => { ui.mediaPlayer.currentTime = parseFloat(e.target.value); });
 
     // 【軽量化②】音声の切り出しコピー(slice)を廃止し、開始・終了のインデックス(数値)だけを返す
-    // また、長すぎる発話区間は最大25秒ごとに分割してWhisperのメモリスパイクを防止
-    function detectSpeechRanges(audioData, sampleRate = 16000, silenceThresh = 0.015, minSilenceDuration = 0.35) {
-        const minSilenceSamples = Math.floor(sampleRate * minSilenceDuration);
-        const maxSegmentSamples = sampleRate * 25; // Whisper最適長(30秒未満)に制限
+    // 適応型無音検出＋最大チャンク長制限で、BGMがある動画でも細かく区切る
+    function detectSpeechRanges(audioData, sampleRate = 16000) {
+        // 全体の音量分布から動的に無音しきい値を計算（BGMがあっても無音・息継ぎを検知）
+        const step = Math.max(1, Math.floor(audioData.length / 10000));
+        const samples = [];
+        for (let i = 0; i < audioData.length; i += step) {
+            samples.push(Math.abs(audioData[i]));
+        }
+        samples.sort((a, b) => a - b);
+        const noiseFloor = samples[Math.floor(samples.length * 0.15)] || 0.005;
+        const peakLevel = samples[Math.floor(samples.length * 0.90)] || 0.05;
+        const silenceThresh = Math.max(0.012, Math.min(0.06, noiseFloor + (peakLevel - noiseFloor) * 0.18));
+
+        const minSilenceSamples = Math.floor(sampleRate * 0.25); // 0.25秒の息継ぎで分割
+        const softMaxSamples = sampleRate * 5; // 5秒を超えたら小さな無音でも分割
+        const hardMaxSamples = sampleRate * 10; // 最大10秒で強制分割
         const ranges = [];
         let inSpeech = false;
         let speechStart = 0;
@@ -384,12 +531,13 @@
 
         for (let i = 0; i < audioData.length; i++) {
             const amplitude = Math.abs(audioData[i]);
+            const currentLen = i - speechStart;
+
             if (amplitude > silenceThresh) {
                 if (!inSpeech) { inSpeech = true; speechStart = i; }
                 silenceCounter = 0;
 
-                // 連続発話が25秒を超えたら強制的に区切る（メモリ爆発防止）
-                if (i - speechStart >= maxSegmentSamples) {
+                if (currentLen >= hardMaxSamples) {
                     ranges.push({
                         startIdx: speechStart,
                         endIdx: i,
@@ -401,10 +549,11 @@
             } else {
                 if (inSpeech) {
                     silenceCounter++;
-                    if (silenceCounter >= minSilenceSamples) {
+                    const requiredSilence = currentLen >= softMaxSamples ? Math.floor(sampleRate * 0.1) : minSilenceSamples;
+                    if (silenceCounter >= requiredSilence) {
                         inSpeech = false;
                         const speechEnd = i - silenceCounter;
-                        if ((speechEnd - speechStart) / sampleRate >= 0.25) {
+                        if ((speechEnd - speechStart) / sampleRate >= 0.2) {
                             ranges.push({
                                 startIdx: speechStart,
                                 endIdx: speechEnd,
@@ -416,7 +565,7 @@
                 }
             }
         }
-        if (inSpeech && (audioData.length - speechStart) / sampleRate >= 0.25) {
+        if (inSpeech && (audioData.length - speechStart) / sampleRate >= 0.2) {
             ranges.push({
                 startIdx: speechStart,
                 endIdx: audioData.length,
@@ -427,10 +576,75 @@
         return ranges;
     }
 
+    // 認識された長文を1文ずつ（句読点や読点・長さ基準）に分割して時間を按分するヘルパー
+    function splitTextIntoSentences(text, startTime, endTime) {
+        if (!text) return [];
+        // 句点・感嘆符・疑問符、または読点で区切る
+        let rawParts = text
+            .replace(/([。！？!?]+)/g, '$1\n')
+            .split('\n')
+            .map(s => s.trim())
+            .filter(s => s.length > 0);
+
+        // 1文が長すぎる（24文字以上）場合は読点「、」やスペースでさらに分割
+        const sentences = [];
+        for (const part of rawParts) {
+            if (part.length > 24) {
+                const subParts = part
+                    .replace(/([、,]+)/g, '$1\n')
+                    .split('\n')
+                    .map(s => s.trim())
+                    .filter(s => s.length > 0);
+                sentences.push(...subParts);
+            } else {
+                sentences.push(part);
+            }
+        }
+
+        if (sentences.length <= 1) {
+            return [{ start: startTime, end: endTime, text: text.trim() }];
+        }
+
+        // 文字数の比率に応じて表示時間を自然に割り振る
+        const totalChars = sentences.reduce((sum, s) => sum + s.length, 0) || 1;
+        const totalDuration = Math.max(0.3, endTime - startTime);
+        let currentStart = startTime;
+        const result = [];
+
+        for (let i = 0; i < sentences.length; i++) {
+            const s = sentences[i];
+            const ratio = s.length / totalChars;
+            const segDur = (i === sentences.length - 1)
+                ? (endTime - currentStart)
+                : Math.max(0.2, totalDuration * ratio);
+            const currentEnd = Math.min(endTime, currentStart + segDur);
+
+            result.push({
+                start: currentStart,
+                end: currentEnd,
+                text: s
+            });
+            currentStart = currentEnd;
+        }
+        return result;
+    }
+
     // メインスレッドに息継ぎさせてフリーズを防ぐヘルパー
     const yieldToMain = () => new Promise(resolve => setTimeout(resolve, 15));
 
-    // 【軽量化③】省メモリ・高速AI文字起こし処理
+    // 中断ボタンのイベント
+    ui.cancelAiBtn.addEventListener('click', () => {
+        isAiCancelled = true;
+        if (aiWorker) {
+            aiWorker.terminate();
+            aiWorker = null;
+        }
+        ui.aiStatus.innerText = "🛑 解析を中断しました（途中までのブロックは保持されています）。";
+        ui.cancelAiBtn.classList.add('hidden');
+        ui.startBtn.disabled = false;
+    });
+
+    // 【軽量化③】Web Workerによる別スレッド・省メモリAI文字起こし処理
     ui.startBtn.addEventListener('click', async () => {
         if (!ui.mediaInput.files.length) {
             ui.aiStatus.classList.remove('hidden');
@@ -438,7 +652,9 @@
             return;
         }
         
+        isAiCancelled = false;
         ui.startBtn.disabled = true;
+        ui.cancelAiBtn.classList.remove('hidden');
         ui.aiStatus.classList.remove('hidden');
         ui.aiProgressWrap.classList.remove('hidden');
         ui.aiProgressBar.style.width = '5%';
@@ -451,13 +667,9 @@
         let audioData = null;
 
         try {
-            if (!cachedTranscriber) {
-                ui.aiStatus.innerText = "⏳ AIモデルを準備中（初回のみダウンロード）...";
-                await yieldToMain();
-                cachedTranscriber = await pipeline('automatic-speech-recognition', 'Xenova/whisper-tiny', {
-                    quantized: true // 量子化モデルを明示してメモリ使用量を約1/4に削減
-                });
-            }
+            ui.aiStatus.innerText = "⏳ 裏側スレッドでAIモデルを準備中（初回のみダウンロード）...";
+            await runWorkerTask({ type: 'init' });
+            if (isAiCancelled) return;
             ui.aiProgressBar.style.width = '20%';
 
             ui.aiStatus.innerText = "⏳ 音声データを抽出中（16kHzモノラル変換）...";
@@ -471,20 +683,18 @@
             // 元のバイナリバッファを即座に解放
             arrayBuffer = null;
 
-            // Float32Arrayの参照を取得（4分で約15MB程度）
             audioData = audioBuffer.getChannelData(0);
-            const totalDuration = audioBuffer.duration;
             await audioCtx.close();
             audioCtx = null;
+            if (isAiCancelled) return;
             ui.aiProgressBar.style.width = '35%';
 
             ui.aiStatus.innerText = "🔍 無音区間を検出し、発話位置をインデックス化中...";
             await yieldToMain();
 
-            let ranges = detectSpeechRanges(audioData, 16000, 0.015, 0.35);
+            let ranges = detectSpeechRanges(audioData, 16000);
             if (ranges.length === 0) {
-                // 無音検出できない場合は15秒ごとのチャンクに分割
-                const step = 16000 * 15;
+                const step = 16000 * 6;
                 for (let s = 0; s < audioData.length; s += step) {
                     const e = Math.min(audioData.length, s + step);
                     ranges.push({ startIdx: s, endIdx: e, start: s / 16000, end: e / 16000 });
@@ -494,54 +704,64 @@
             const defaultStyleSnapshot = getDefaultStyle();
 
             for (let idx = 0; idx < ranges.length; idx++) {
+                if (isAiCancelled) break;
+
                 const r = ranges[idx];
                 const pct = 35 + Math.round(((idx + 1) / ranges.length) * 65);
                 ui.aiProgressBar.style.width = `${pct}%`;
                 ui.aiStatus.innerText = `✨ AI文字起こし中... (${idx + 1} / ${ranges.length} 区間)`;
-                
-                // UI描画を更新させるための短い待機
-                await yieldToMain();
 
-                // コピー(slice)ではなくビュー参照(subarray)でメモリ消費ゼロで切り出し
-                const chunkView = audioData.subarray(r.startIdx, r.endIdx);
-                const res = await cachedTranscriber(chunkView, {
-                    language: 'japanese',
-                    task: 'transcribe'
-                });
-                
-                const recognizedText = (res && res.text) ? res.text.trim() : '';
+                // Workerへ所有権移動（Transferable）するために該当区間のみFloat32Arrayを作成
+                const chunkCopy = audioData.slice(r.startIdx, r.endIdx);
+                const whisperRes = await runWorkerTask(
+                    { type: 'transcribe', id: idx, audioChunk: chunkCopy },
+                    [chunkCopy.buffer]
+                );
 
-                if (recognizedText) {
-                    blocks.push({
-                        id: blockIdCounter++,
-                        start: r.start,
-                        end: r.end,
-                        text: recognizedText,
-                        override: false,
-                        style: { ...defaultStyleSnapshot }
-                    });
+                if (isAiCancelled) break;
+
+                if (whisperRes && (whisperRes.text || (whisperRes.chunks && whisperRes.chunks.length > 0))) {
+                    // Whisperの実際のタイムスタンプ（return_timestamps）を用いてブロック生成
+                    const timedItems = buildBlocksFromWhisperResult(whisperRes, r.start, r.end);
+                    for (const item of timedItems) {
+                        blocks.push({
+                            id: blockIdCounter++,
+                            start: item.start,
+                            end: item.end,
+                            text: item.text,
+                            override: false,
+                            style: { ...defaultStyleSnapshot }
+                        });
+                    }
+                    // 1区間解析するごとに画面リストへリアルタイム反映
+                    renderBlocksUI();
                 }
             }
 
-            ui.aiProgressBar.style.width = '100%';
-            ui.aiStatus.innerText = `✅ 解析完了！ ${blocks.length}個のブロックを生成しました。`;
-            setTimeout(() => {
-                ui.aiStatus.classList.add('hidden');
-                ui.aiProgressWrap.classList.add('hidden');
-            }, 3000);
-            renderBlocksUI();
+            if (!isAiCancelled) {
+                ui.aiProgressBar.style.width = '100%';
+                ui.aiStatus.innerText = `✅ 解析完了！ ${blocks.length}個のブロックを生成しました。`;
+                setTimeout(() => {
+                    ui.aiStatus.classList.add('hidden');
+                    ui.aiProgressWrap.classList.add('hidden');
+                }, 3000);
+                renderBlocksUI();
+            }
 
         } catch (e) {
-            console.error(e);
-            ui.aiStatus.innerText = "❌ エラー: " + e.message;
+            if (!isAiCancelled) {
+                console.error(e);
+                ui.aiStatus.innerText = "❌ エラー: " + e.message;
+            }
         } finally {
-            // 【最重要】解析に使用した巨大な音声メモリを完全に解放
+            // 解析に使用した巨大な音声メモリを完全に解放
             audioData = null;
             audioBuffer = null;
             arrayBuffer = null;
             if (audioCtx && audioCtx.state !== 'closed') {
                 try { await audioCtx.close(); } catch (_) {}
             }
+            ui.cancelAiBtn.classList.add('hidden');
             ui.startBtn.disabled = false;
         }
     });
