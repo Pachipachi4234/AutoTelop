@@ -106,6 +106,17 @@
                     <div><label class="block mb-1">表示位置 X (%)</label><input type="number" id="def-x" value="50" class="input-ui !py-1" min="0" max="100"></div>
                     <div><label class="block mb-1">表示位置 Y (%)</label><input type="number" id="def-y" value="88" class="input-ui !py-1" min="0" max="100"></div>
                 </div>
+
+                <!-- テンプレート作成・管理エリア -->
+                <div class="mt-4 pt-3 border-t border-[#30363d]">
+                    <label class="block mb-1 text-xs font-bold text-[#79c0ff]">📌 スタイルテンプレート作成</label>
+                    <p class="text-[10px] text-gray-400 mb-2">現在の「デフォルト・テロップ設定」の内容を名前付きテンプレートとして保存できます。</p>
+                    <div class="flex gap-1.5 mb-2">
+                        <input type="text" id="templateNameInput" placeholder="テンプレート名 (例: 強調赤字)" class="input-ui !py-1 text-xs flex-1">
+                        <button id="saveTemplateBtn" type="button" class="bg-[#238636] hover:bg-[#2ea043] text-white px-3 py-1 rounded text-xs font-bold whitespace-nowrap transition">保存</button>
+                    </div>
+                    <div id="templateList" class="flex flex-wrap gap-1.5 text-[11px]"></div>
+                </div>
             </div>
 
             <!-- ② ファイル読み込み & AI実行 -->
@@ -322,6 +333,8 @@
 
     let blocks = [];
     let blockIdCounter = 0;
+    let styleTemplates = [];
+    let templateIdCounter = 0;
     let isExporting = false;
     let hasVideoTrack = false;
 
@@ -349,6 +362,9 @@
         defShadowBlur: document.getElementById('def-shadow-blur'),
         defX: document.getElementById('def-x'),
         defY: document.getElementById('def-y'),
+        templateNameInput: document.getElementById('templateNameInput'),
+        saveTemplateBtn: document.getElementById('saveTemplateBtn'),
+        templateList: document.getElementById('templateList'),
 
         mediaInput: document.getElementById('mediaInput'),
         startBtn: document.getElementById('startBtn'),
@@ -493,6 +509,51 @@
             exits: Array.isArray(style.exits) ? [...style.exits] : []
         };
     }
+
+    function renderTemplateListUI() {
+        if (styleTemplates.length === 0) {
+            ui.templateList.innerHTML = `<span class="text-[10px] text-gray-500">保存されたテンプレートはありません</span>`;
+            return;
+        }
+        ui.templateList.innerHTML = styleTemplates.map(tpl => `
+            <span class="inline-flex items-center gap-1 bg-[#010409] border border-[#30363d] rounded px-2 py-0.5 text-[#c9d1d9]">
+                <span>${tpl.name.replace(/</g, '&lt;')}</span>
+                <button type="button" class="text-red-400 hover:text-red-300 ml-1 font-bold" onclick="deleteTemplate(${tpl.id})" title="削除">×</button>
+            </span>
+        `).join('');
+    }
+    renderTemplateListUI();
+
+    ui.saveTemplateBtn.addEventListener('click', () => {
+        const rawName = ui.templateNameInput.value.trim();
+        const name = rawName || `テンプレート ${styleTemplates.length + 1}`;
+        styleTemplates.push({
+            id: templateIdCounter++,
+            name,
+            style: cloneStyle(getDefaultStyle())
+        });
+        ui.templateNameInput.value = '';
+        renderTemplateListUI();
+        renderBlocksUI();
+    });
+
+    window.deleteTemplate = (tplId) => {
+        styleTemplates = styleTemplates.filter(t => t.id !== tplId);
+        renderTemplateListUI();
+        renderBlocksUI();
+    };
+
+    window.applyTemplateToBlock = (blockId, tplIdStr) => {
+        if (!tplIdStr) return;
+        const tplId = parseInt(tplIdStr, 10);
+        const tpl = styleTemplates.find(t => t.id === tplId);
+        const block = blocks.find(b => b.id === blockId);
+        if (tpl && block) {
+            block.style = cloneStyle(tpl.style);
+            ensureFontLoaded(block.style.font, block.style.bold ? 'bold' : 'normal', block.style.italic, block.style.size);
+            renderBlocksUI();
+        }
+    };
 
     // 【軽量化①】ファイル選択時は重い音声デコードを一切行わず、URL参照のみ行う
     let mediaUrl = null;
@@ -847,6 +908,10 @@
                 return `<label class="flex items-center gap-1 text-[11px]"><input type="checkbox" value="${a.id}" ${checked} onchange="updateAnimMulti(${block.id}, 'exits', this)"> ${a.name}</label>`;
             }).join('');
 
+            const templateOptions = styleTemplates.length > 0
+                ? `<option value="">-- テンプレートを選択して適用 --</option>` + styleTemplates.map(t => `<option value="${t.id}">${t.name.replace(/</g, '&lt;')}</option>`).join('')
+                : `<option value="">（テンプレート未作成）</option>`;
+
             el.innerHTML = `
                 <div class="flex gap-2 items-center mb-2">
                     <span class="text-xs bg-[#238636] px-2 py-1 rounded text-white font-bold">#${index+1}</span>
@@ -862,6 +927,11 @@
                 <textarea class="input-ui w-full h-16 text-sm" onchange="updateBlock(${block.id}, 'text', this.value)">${block.text}</textarea>
                 
                 <div id="style-panel-${block.id}" class="mt-2 p-3 bg-[#161b22] rounded border border-[#30363d] text-xs ${block.override ? 'block' : 'hidden'}">
+                    <div class="mb-3 pb-2 border-b border-[#30363d] flex items-center gap-2">
+                        <label class="text-[11px] font-bold text-[#79c0ff] whitespace-nowrap">📌 テンプレート適用:</label>
+                        <select class="input-ui !py-1 text-xs flex-1" onchange="applyTemplateToBlock(${block.id}, this.value)">${templateOptions}</select>
+                    </div>
+
                     <div class="grid grid-cols-3 gap-2 mb-3">
                         <div>
                             <label class="block mb-1 text-[10px] text-gray-400">フォント</label>
@@ -896,12 +966,14 @@
                         <label><input type="checkbox" ${block.style.strikethrough?'checked':''} onchange="updateStyle(${block.id}, 'strikethrough', this.checked)"> 取消線</label>
                     </div>
 
-                    <div class="grid grid-cols-3 gap-2 mb-2">
+                    <div class="grid grid-cols-4 gap-2 mb-2">
                         <div><label class="block mb-1">文字色</label><input type="color" class="input-ui h-6 p-0" value="${block.style.color}" onchange="updateStyle(${block.id}, 'color', this.value)"></div>
+                        <div><label class="block mb-1">文字サイズ</label><input type="number" min="10" class="input-ui !py-1" value="${block.style.size || 60}" onchange="updateStyle(${block.id}, 'size', this.value)"></div>
                         <div><label class="block mb-1">内縁色</label><input type="color" class="input-ui h-6 p-0" value="${block.style.strokeColor}" onchange="updateStyle(${block.id}, 'strokeColor', this.value)"></div>
                         <div><label class="block mb-1">外縁色</label><input type="color" class="input-ui h-6 p-0" value="${block.style.outerStrokeColor}" onchange="updateStyle(${block.id}, 'outerStrokeColor', this.value)"></div>
                         <div><label class="block mb-1">内縁太さ</label><input type="number" class="input-ui !py-1" value="${block.style.strokeWidth}" onchange="updateStyle(${block.id}, 'strokeWidth', this.value)"></div>
                         <div><label class="block mb-1">外縁太さ</label><input type="number" class="input-ui !py-1" value="${block.style.outerStrokeWidth}" onchange="updateStyle(${block.id}, 'outerStrokeWidth', this.value)"></div>
+                        <div><label class="block mb-1">影の色</label><input type="color" class="input-ui h-6 p-0" value="${block.style.shadowColor || '#000000'}" onchange="updateStyle(${block.id}, 'shadowColor', this.value)"></div>
                         <div><label class="block mb-1">影 (Blur)</label><input type="number" class="input-ui !py-1" value="${block.style.shadowBlur}" onchange="updateStyle(${block.id}, 'shadowBlur', this.value)"></div>
                     </div>
 
@@ -909,6 +981,10 @@
                         <div><label class="block mb-1 text-[10px] text-gray-400">表示位置 X (%)</label><input type="number" class="input-ui !py-1" value="${block.style.x}" onchange="updateStyle(${block.id}, 'x', this.value)"></div>
                         <div><label class="block mb-1 text-[10px] text-gray-400">表示位置 Y (%)</label><input type="number" class="input-ui !py-1" value="${block.style.y}" onchange="updateStyle(${block.id}, 'y', this.value)"></div>
                     </div>
+                </div>
+
+                <div class="mt-2 pt-2 border-t border-[#30363d]/60 flex justify-center">
+                    <button type="button" class="text-xs bg-[#21262d] hover:bg-[#30363d] text-[#79c0ff] border border-[#30363d] px-3 py-1 rounded transition" onclick="insertBlockAfter(${block.id})">＋ 新規ブロック追加</button>
                 </div>
             `;
             fragment.appendChild(el);
@@ -941,6 +1017,28 @@
     };
     window.deleteBlock = (id) => { blocks = blocks.filter(x => x.id !== id); renderBlocksUI(); };
     window.seekTo = (time) => { ui.mediaPlayer.currentTime = time; updateTimeDisplay(time); ui.mediaPlayer.play(); };
+
+    window.insertBlockAfter = (id) => {
+        const idx = blocks.findIndex(x => x.id === id);
+        if (idx === -1) return;
+        const current = blocks[idx];
+        const next = blocks[idx + 1];
+        const start = parseFloat((current.end + 0.1).toFixed(2));
+        let end = parseFloat((start + 3.0).toFixed(2));
+        if (next && next.start > start + 0.2) {
+            end = Math.min(end, parseFloat((next.start - 0.05).toFixed(2)));
+        }
+        const newBlock = {
+            id: blockIdCounter++,
+            start,
+            end: Math.max(start + 0.2, end),
+            text: "新規テロップ",
+            override: false,
+            style: cloneStyle(getDefaultStyle())
+        };
+        blocks.splice(idx + 1, 0, newBlock);
+        renderBlocksUI();
+    };
 
     ui.addBlockBtn.addEventListener('click', () => {
         const lastEnd = blocks.length > 0 ? blocks[blocks.length-1].end : 0;
