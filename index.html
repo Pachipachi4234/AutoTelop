@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>AutoStudio | AIテロップ動画ジェネレーター</title>
+    <title>AutoStudio | AIテロップ動画ジェネレーター (軽量解析版)</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=DotGothic16&family=Hachi+Maru+Pop&family=M+PLUS+Rounded+1c:wght@400;700;800&family=Noto+Sans+JP:wght@400;700;900&family=Noto+Serif+JP:wght@400;700;900&family=Reggae+One&family=RocknRoll+One&family=Zen+Maru+Gothic:wght@400;700;900&display=swap" rel="stylesheet">
@@ -19,7 +19,7 @@
 </head>
 <body class="min-h-screen p-6 space-y-6 max-w-6xl mx-auto">
     <header class="border-b border-[#30363d] pb-4">
-        <h1 class="text-3xl font-bold text-[#58a6ff]">AutoStudio <span class="text-sm font-normal text-gray-400">by YuJitsu · 15 Animations Turbo</span></h1>
+        <h1 class="text-3xl font-bold text-[#58a6ff]">AutoStudio <span class="text-sm font-normal text-gray-400">by YuJitsu · Light Memory Edition</span></h1>
         <p class="text-[#8b949e] mt-2">AIで自動文字起こしを行い、選べる15種類の多彩なアニメーション（登場・ループ・退場・重ねがけ対応）とWebCodecsで爆速MP4動画を書き出します。</p>
     </header>
 
@@ -56,7 +56,7 @@
                     </div>
                 </div>
 
-                <!-- アニメーション設定エリア（折りたたみ・アコーディオン形式） -->
+                <!-- アニメーション設定エリア -->
                 <details class="mb-4 bg-[#010409] border border-[#30363d] rounded-lg p-2 group">
                     <summary class="cursor-pointer text-xs font-bold text-[#79c0ff] flex justify-between items-center select-none">
                         <span>🎬 アニメーション詳細設定 (15種×3カテゴリ・重ねがけ)</span>
@@ -110,14 +110,20 @@
 
             <!-- ② ファイル読み込み & AI実行 -->
             <div class="panel p-4">
-                <h2 class="text-lg font-bold mb-4 text-[#79c0ff]">② AI文字起こし実行</h2>
+                <h2 class="text-lg font-bold mb-4 text-[#79c0ff]">② AI文字起こし実行（省メモリ版）</h2>
                 <input type="file" id="mediaInput" accept="video/*,audio/*" class="block w-full text-sm text-[#8b949e] file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-semibold file:bg-[#238636] file:text-white hover:file:bg-[#2ea043] cursor-pointer mb-4">
                 
                 <button id="startBtn" class="bg-[#238636] hover:bg-[#2ea043] text-white px-4 py-3 rounded-md font-bold w-full transition disabled:opacity-50">
                     解析してブロックを生成
                 </button>
 
-                <div id="aiStatus" class="mt-4 text-xs text-[#58a6ff] hidden font-mono whitespace-pre-wrap"></div>
+                <!-- 解析進捗バー -->
+                <div id="aiProgressWrap" class="hidden mt-3">
+                    <div class="w-full bg-[#010409] rounded-full h-2 border border-[#30363d] overflow-hidden">
+                        <div id="aiProgressBar" class="bg-[#238636] h-2 transition-all duration-150" style="width: 0%"></div>
+                    </div>
+                </div>
+                <div id="aiStatus" class="mt-2 text-xs text-[#58a6ff] hidden font-mono whitespace-pre-wrap"></div>
             </div>
 
             <!-- ③ 爆速書き出し -->
@@ -239,8 +245,8 @@
     let blocks = [];
     let blockIdCounter = 0;
     let isExporting = false;
-    let decodedAudioBuf = null;
     let hasVideoTrack = false;
+    let cachedTranscriber = null; // AIモデルを再利用してメモリ重複ロードを防ぐ
 
     const ui = {
         defFont: document.getElementById('def-font'),
@@ -269,6 +275,8 @@
         
         mediaInput: document.getElementById('mediaInput'),
         startBtn: document.getElementById('startBtn'),
+        aiProgressWrap: document.getElementById('aiProgressWrap'),
+        aiProgressBar: document.getElementById('aiProgressBar'),
         aiStatus: document.getElementById('aiStatus'),
         exportFps: document.getElementById('exportFps'),
         exportBtn: document.getElementById('exportBtn'),
@@ -335,8 +343,9 @@
         };
     }
 
+    // 【軽量化①】ファイル選択時は重い音声デコードを一切行わず、URL参照のみ行う
     let mediaUrl = null;
-    ui.mediaInput.addEventListener('change', async (e) => {
+    ui.mediaInput.addEventListener('change', (e) => {
         const file = e.target.files[0];
         if(!file) return;
         if(mediaUrl) URL.revokeObjectURL(mediaUrl);
@@ -357,19 +366,18 @@
             ui.seekSlider.max = ui.mediaPlayer.duration;
             ui.exportBtn.disabled = false;
         };
-
-        const ac = new (window.AudioContext || window.webkitAudioContext)();
-        decodedAudioBuf = await ac.decodeAudioData(await file.arrayBuffer());
-        await ac.close();
     });
 
     ui.playBtn.addEventListener('click', () => { ui.mediaPlayer.paused ? ui.mediaPlayer.play() : ui.mediaPlayer.pause(); });
     ui.mediaPlayer.addEventListener('timeupdate', () => { if(!isExporting) ui.seekSlider.value = ui.mediaPlayer.currentTime; });
     ui.seekSlider.addEventListener('input', (e) => { ui.mediaPlayer.currentTime = parseFloat(e.target.value); });
 
-    function detectSpeechSegments(audioData, sampleRate = 16000, silenceThresh = 0.015, minSilenceDuration = 0.3) {
+    // 【軽量化②】音声の切り出しコピー(slice)を廃止し、開始・終了のインデックス(数値)だけを返す
+    // また、長すぎる発話区間は最大25秒ごとに分割してWhisperのメモリスパイクを防止
+    function detectSpeechRanges(audioData, sampleRate = 16000, silenceThresh = 0.015, minSilenceDuration = 0.35) {
         const minSilenceSamples = Math.floor(sampleRate * minSilenceDuration);
-        const segments = [];
+        const maxSegmentSamples = sampleRate * 25; // Whisper最適長(30秒未満)に制限
+        const ranges = [];
         let inSpeech = false;
         let speechStart = 0;
         let silenceCounter = 0;
@@ -379,25 +387,50 @@
             if (amplitude > silenceThresh) {
                 if (!inSpeech) { inSpeech = true; speechStart = i; }
                 silenceCounter = 0;
+
+                // 連続発話が25秒を超えたら強制的に区切る（メモリ爆発防止）
+                if (i - speechStart >= maxSegmentSamples) {
+                    ranges.push({
+                        startIdx: speechStart,
+                        endIdx: i,
+                        start: speechStart / sampleRate,
+                        end: i / sampleRate
+                    });
+                    speechStart = i;
+                }
             } else {
                 if (inSpeech) {
                     silenceCounter++;
                     if (silenceCounter >= minSilenceSamples) {
                         inSpeech = false;
                         const speechEnd = i - silenceCounter;
-                        if ((speechEnd - speechStart) / sampleRate >= 0.2) {
-                            segments.push({ start: speechStart / sampleRate, end: speechEnd / sampleRate, data: audioData.slice(speechStart, speechEnd) });
+                        if ((speechEnd - speechStart) / sampleRate >= 0.25) {
+                            ranges.push({
+                                startIdx: speechStart,
+                                endIdx: speechEnd,
+                                start: speechStart / sampleRate,
+                                end: speechEnd / sampleRate
+                            });
                         }
                     }
                 }
             }
         }
-        if (inSpeech && (audioData.length - speechStart) / sampleRate >= 0.2) {
-            segments.push({ start: speechStart / sampleRate, end: audioData.length / sampleRate, data: audioData.slice(speechStart) });
+        if (inSpeech && (audioData.length - speechStart) / sampleRate >= 0.25) {
+            ranges.push({
+                startIdx: speechStart,
+                endIdx: audioData.length,
+                start: speechStart / sampleRate,
+                end: audioData.length / sampleRate
+            });
         }
-        return segments;
+        return ranges;
     }
 
+    // メインスレッドに息継ぎさせてフリーズを防ぐヘルパー
+    const yieldToMain = () => new Promise(resolve => setTimeout(resolve, 15));
+
+    // 【軽量化③】省メモリ・高速AI文字起こし処理
     ui.startBtn.addEventListener('click', async () => {
         if (!ui.mediaInput.files.length) {
             ui.aiStatus.classList.remove('hidden');
@@ -407,51 +440,108 @@
         
         ui.startBtn.disabled = true;
         ui.aiStatus.classList.remove('hidden');
+        ui.aiProgressWrap.classList.remove('hidden');
+        ui.aiProgressBar.style.width = '5%';
         ui.blocksContainer.innerHTML = '';
         blocks = [];
         
+        let audioCtx = null;
+        let arrayBuffer = null;
+        let audioBuffer = null;
+        let audioData = null;
+
         try {
-            ui.aiStatus.innerText = "⏳ AIモデルを準備中...";
-            const transcriber = await pipeline('automatic-speech-recognition', 'Xenova/whisper-tiny');
+            if (!cachedTranscriber) {
+                ui.aiStatus.innerText = "⏳ AIモデルを準備中（初回のみダウンロード）...";
+                await yieldToMain();
+                cachedTranscriber = await pipeline('automatic-speech-recognition', 'Xenova/whisper-tiny', {
+                    quantized: true // 量子化モデルを明示してメモリ使用量を約1/4に削減
+                });
+            }
+            ui.aiProgressBar.style.width = '20%';
 
-            ui.aiStatus.innerText = "⏳ 音声データを抽出し波形を解析中...";
+            ui.aiStatus.innerText = "⏳ 音声データを抽出中（16kHzモノラル変換）...";
+            await yieldToMain();
+
             const file = ui.mediaInput.files[0];
-            const audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
-            const arrayBuffer = await file.arrayBuffer();
-            const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
-            const audioData = audioBuffer.getChannelData(0);
-            await audioCtx.close();
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+            arrayBuffer = await file.arrayBuffer();
+            audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
+            
+            // 元のバイナリバッファを即座に解放
+            arrayBuffer = null;
 
-            ui.aiStatus.innerText = "🔍 無音区間を検出し、セリフごとに分割中...";
-            let segments = detectSpeechSegments(audioData, 16000, 0.015, 0.3);
-            if (segments.length === 0) {
-                segments = [{ start: 0, end: audioBuffer.duration, data: audioData }];
+            // Float32Arrayの参照を取得（4分で約15MB程度）
+            audioData = audioBuffer.getChannelData(0);
+            const totalDuration = audioBuffer.duration;
+            await audioCtx.close();
+            audioCtx = null;
+            ui.aiProgressBar.style.width = '35%';
+
+            ui.aiStatus.innerText = "🔍 無音区間を検出し、発話位置をインデックス化中...";
+            await yieldToMain();
+
+            let ranges = detectSpeechRanges(audioData, 16000, 0.015, 0.35);
+            if (ranges.length === 0) {
+                // 無音検出できない場合は15秒ごとのチャンクに分割
+                const step = 16000 * 15;
+                for (let s = 0; s < audioData.length; s += step) {
+                    const e = Math.min(audioData.length, s + step);
+                    ranges.push({ startIdx: s, endIdx: e, start: s / 16000, end: e / 16000 });
+                }
             }
 
-            for (let idx = 0; idx < segments.length; idx++) {
-                const seg = segments[idx];
-                ui.aiStatus.innerText = `✨ AI文字起こし中... (${idx + 1} / ${segments.length} 区間)`;
-                const res = await transcriber(seg.data, { language: 'japanese', task: 'transcribe' });
-                const recognizedText = res.text.trim();
+            const defaultStyleSnapshot = getDefaultStyle();
+
+            for (let idx = 0; idx < ranges.length; idx++) {
+                const r = ranges[idx];
+                const pct = 35 + Math.round(((idx + 1) / ranges.length) * 65);
+                ui.aiProgressBar.style.width = `${pct}%`;
+                ui.aiStatus.innerText = `✨ AI文字起こし中... (${idx + 1} / ${ranges.length} 区間)`;
+                
+                // UI描画を更新させるための短い待機
+                await yieldToMain();
+
+                // コピー(slice)ではなくビュー参照(subarray)でメモリ消費ゼロで切り出し
+                const chunkView = audioData.subarray(r.startIdx, r.endIdx);
+                const res = await cachedTranscriber(chunkView, {
+                    language: 'japanese',
+                    task: 'transcribe'
+                });
+                
+                const recognizedText = (res && res.text) ? res.text.trim() : '';
 
                 if (recognizedText) {
                     blocks.push({
                         id: blockIdCounter++,
-                        start: seg.start,
-                        end: seg.end,
+                        start: r.start,
+                        end: r.end,
                         text: recognizedText,
                         override: false,
-                        style: {...getDefaultStyle()}
+                        style: { ...defaultStyleSnapshot }
                     });
                 }
             }
 
-            ui.aiStatus.innerText = "✅ 解析完了！ " + blocks.length + "個のブロックを生成しました。";
-            setTimeout(() => ui.aiStatus.classList.add('hidden'), 3000);
+            ui.aiProgressBar.style.width = '100%';
+            ui.aiStatus.innerText = `✅ 解析完了！ ${blocks.length}個のブロックを生成しました。`;
+            setTimeout(() => {
+                ui.aiStatus.classList.add('hidden');
+                ui.aiProgressWrap.classList.add('hidden');
+            }, 3000);
             renderBlocksUI();
+
         } catch (e) {
+            console.error(e);
             ui.aiStatus.innerText = "❌ エラー: " + e.message;
         } finally {
+            // 【最重要】解析に使用した巨大な音声メモリを完全に解放
+            audioData = null;
+            audioBuffer = null;
+            arrayBuffer = null;
+            if (audioCtx && audioCtx.state !== 'closed') {
+                try { await audioCtx.close(); } catch (_) {}
+            }
             ui.startBtn.disabled = false;
         }
     });
@@ -478,6 +568,8 @@
             ui.blocksContainer.innerHTML = `<div class="text-sm text-gray-500 text-center py-10">AI解析を実行するか「＋ 新規ブロック」を押すと、ここにテロップブロックが表示されます。</div>`;
             return;
         }
+
+        const fragment = document.createDocumentFragment();
 
         blocks.forEach((block, index) => {
             const el = document.createElement('div');
@@ -567,8 +659,9 @@
                     </div>
                 </div>
             `;
-            ui.blocksContainer.appendChild(el);
+            fragment.appendChild(el);
         });
+        ui.blocksContainer.appendChild(fragment);
     }
 
     window.updateBlock = (id, key, val) => { const b = blocks.find(x => x.id === id); if(b) b[key] = (key === 'start' || key === 'end') ? parseFloat(val) : val; };
@@ -625,9 +718,13 @@
             let textToDraw = activeBlock.text;
             let colorOverride = null;
 
-            // 1. 登場アニメーション (複数重ねがけ対応)
+            const posX = style.x !== undefined ? style.x : 50;
+            const posY = style.y !== undefined ? style.y : 88;
+            const rawBaseX = (posX / 100) * ui.canvas.width;
+
+            // 1. 登場アニメーション
             if (timeIn < dur && style.entrances && style.entrances.length > 0) {
-                const p = timeIn / dur; // 0 -> 1
+                const p = timeIn / dur;
                 for (const anim of style.entrances) {
                     if (anim === 'fade') alpha *= p;
                     else if (anim === 'slide-up') yOffset += (1 - p) * 50 * intensity;
@@ -650,9 +747,9 @@
                 }
             }
 
-            // 2. 退場アニメーション (複数重ねがけ対応)
+            // 2. 退場アニメーション
             if (timeOut < dur && style.exits && style.exits.length > 0) {
-                const p = timeOut / dur; // 1 -> 0
+                const p = timeOut / dur;
                 for (const anim of style.exits) {
                     if (anim === 'fade-out') alpha *= p;
                     else if (anim === 'slide-up-out') yOffset -= (1 - p) * 50 * intensity;
@@ -672,14 +769,14 @@
                 }
             }
 
-            // 3. ループアニメーション (常時重ねがけ対応)
+            // 3. ループアニメーション
             if (style.loops && style.loops.length > 0) {
                 for (const anim of style.loops) {
                     if (anim === 'float') yOffset += Math.sin(t * 6) * 8 * intensity;
                     else if (anim === 'shake') { xOffset += (Math.sin(t * 40) * 4 * intensity); yOffset += (Math.cos(t * 35) * 4 * intensity); }
                     else if (anim === 'pulse') scale *= (1 + Math.sin(t * 8) * 0.08 * intensity);
                     else if (anim === 'glow') { /* handled via shadowBlur */ }
-                    else if (anim === 'wave') yOffset += Math.sin(t * 8 + baseX * 0.01) * 6 * intensity;
+                    else if (anim === 'wave') yOffset += Math.sin(t * 8 + rawBaseX * 0.01) * 6 * intensity;
                     else if (anim === 'spin-slow') rotateAngle += Math.sin(t * 2) * 0.05 * intensity;
                     else if (anim === 'skew-swing') rotateAngle += Math.sin(t * 5) * 0.08 * intensity;
                     else if (anim === 'color-shift') {
@@ -716,9 +813,7 @@
             ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
             ctx.lineJoin = 'round';
             
-            const posX = style.x !== undefined ? style.x : 50;
-            const posY = style.y !== undefined ? style.y : 88;
-            const baseX = (posX / 100) * ui.canvas.width + xOffset;
+            const baseX = rawBaseX + xOffset;
             const baseY = (posY / 100) * ui.canvas.height + yOffset;
 
             if (scale !== 1.0 || rotateAngle !== 0) {
@@ -813,15 +908,21 @@
         });
     }
 
-    async function resampleAudioBuffer(audioBuffer, targetSampleRate = 48000) {
-        const numChannels = Math.min(2, audioBuffer.numberOfChannels);
-        if (audioBuffer.sampleRate === targetSampleRate && audioBuffer.numberOfChannels === numChannels) {
-            return audioBuffer;
+    async function decodeAndResampleAudio(file, targetSampleRate = 48000) {
+        const ac = new (window.AudioContext || window.webkitAudioContext)();
+        let ab = await file.arrayBuffer();
+        const rawBuf = await ac.decodeAudioData(ab);
+        ab = null;
+        await ac.close();
+
+        const numChannels = Math.min(2, rawBuf.numberOfChannels);
+        if (rawBuf.sampleRate === targetSampleRate && rawBuf.numberOfChannels === numChannels) {
+            return rawBuf;
         }
-        const length = Math.max(1, Math.ceil(audioBuffer.duration * targetSampleRate));
+        const length = Math.max(1, Math.ceil(rawBuf.duration * targetSampleRate));
         const offlineCtx = new OfflineAudioContext(numChannels, length, targetSampleRate);
         const source = offlineCtx.createBufferSource();
-        source.buffer = audioBuffer;
+        source.buffer = rawBuf;
         source.connect(offlineCtx.destination);
         source.start(0);
         return await offlineCtx.startRendering();
@@ -836,7 +937,7 @@
             ui.exportProgressText.innerText = '❌ WebCodecs非対応ブラウザです（Chrome / Edge推奨）';
             return;
         }
-        if(!ui.mediaPlayer.src) return;
+        if(!ui.mediaPlayer.src || !ui.mediaInput.files.length) return;
 
         isExporting = true;
         ui.mediaPlayer.pause();
@@ -847,20 +948,14 @@
         const tStart = performance.now();
         let videoEncoder = null;
         let audioEncoder = null;
+        let resampledBuffer = null;
 
         try {
-            if (!decodedAudioBuf) {
-                const file = ui.mediaInput.files[0];
-                const ac = new (window.AudioContext || window.webkitAudioContext)();
-                decodedAudioBuf = await ac.decodeAudioData(await file.arrayBuffer());
-                await ac.close();
-            }
-
             ui.exportProgressText.innerText = "音声を48000Hzに最適化中...";
             if (document.fonts && document.fonts.ready) {
                 await document.fonts.ready;
             }
-            const resampledBuffer = await resampleAudioBuffer(decodedAudioBuf, 48000);
+            resampledBuffer = await decodeAndResampleAudio(ui.mediaInput.files[0], 48000);
 
             const fps = parseInt(ui.exportFps.value, 10) || 30;
             const width = ui.canvas.width;
@@ -948,6 +1043,9 @@
                 audioData.close();
             }
 
+            // 音声バッファを解放
+            resampledBuffer = null;
+
             for (let f = 0; f < totalFrames; f++) {
                 if (encodeError) throw encodeError;
                 if (videoEncoder.state !== 'configured') throw new Error('映像エンコーダが予期せず閉じられました。');
@@ -1001,6 +1099,7 @@
             console.error(err);
             ui.exportProgressText.innerText = '❌ 書き出しエラー: ' + err.message;
         } finally {
+            resampledBuffer = null;
             try { if (videoEncoder && videoEncoder.state !== 'closed') videoEncoder.close(); } catch (_) {}
             try { if (audioEncoder && audioEncoder.state !== 'closed') audioEncoder.close(); } catch (_) {}
             isExporting = false;
