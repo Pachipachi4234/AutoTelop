@@ -456,9 +456,9 @@
 
         return {
             font: ui.defFont.value,
-            entrances: entrances.length > 0 ? entrances : ['fade'],
+            entrances: entrances,
             loops: loops,
-            exits: exits.length > 0 ? exits : ['fade-out'],
+            exits: exits,
             intensity: parseFloat(ui.defIntensity.value) || 1.0,
             duration: parseFloat(ui.defDuration.value) || 0.5,
             bold: ui.defBold.checked,
