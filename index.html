@@ -171,6 +171,7 @@
                 <div class="flex items-center gap-2 mt-2 bg-[#010409] p-2 rounded">
                     <button id="playBtn" class="text-white px-3 py-1 bg-[#21262d] rounded hover:bg-[#30363d]">再生 / 停止</button>
                     <input type="range" id="seekSlider" class="flex-1" value="0" step="0.1" min="0">
+                    <span id="timeDisplay" class="text-xs font-mono text-[#79c0ff] whitespace-nowrap px-1">0.0s / 0.0s</span>
                 </div>
             </div>
 
@@ -366,7 +367,8 @@
         blocksContainer: document.getElementById('blocksContainer'),
         addBlockBtn: document.getElementById('addBlockBtn'),
         playBtn: document.getElementById('playBtn'),
-        seekSlider: document.getElementById('seekSlider')
+        seekSlider: document.getElementById('seekSlider'),
+        timeDisplay: document.getElementById('timeDisplay')
     };
 
     const ctx = ui.canvas.getContext('2d');
@@ -374,9 +376,14 @@
     ui.canvas.height = 1080;
 
     function initDefaultCheckboxes() {
-        ui.defEntranceCheckboxes.innerHTML = ENTRANCE_ANIMS.map(a => `<label class="flex items-center gap-1 text-[11px]"><input type="checkbox" name="def-entrance" value="${a.id}"> ${a.name}</label>`).join('');
-        ui.defLoopCheckboxes.innerHTML = LOOP_ANIMS.map(a => `<label class="flex items-center gap-1 text-[11px]"><input type="checkbox" name="def-loop" value="${a.id}"> ${a.name}</label>`).join('');
-        ui.defExitCheckboxes.innerHTML = EXIT_ANIMS.map(a => `<label class="flex items-center gap-1 text-[11px]"><input type="checkbox" name="def-exit" value="${a.id}"> ${a.name}</label>`).join('');
+        ui.defEntranceCheckboxes.innerHTML = ENTRANCE_ANIMS.map(a => `<label class="flex items-center gap-1 text-[11px]"><input type="checkbox" name="def-entrance" value="${a.id}" autocomplete="off"> ${a.name}</label>`).join('');
+        ui.defLoopCheckboxes.innerHTML = LOOP_ANIMS.map(a => `<label class="flex items-center gap-1 text-[11px]"><input type="checkbox" name="def-loop" value="${a.id}" autocomplete="off"> ${a.name}</label>`).join('');
+        ui.defExitCheckboxes.innerHTML = EXIT_ANIMS.map(a => `<label class="flex items-center gap-1 text-[11px]"><input type="checkbox" name="def-exit" value="${a.id}" autocomplete="off"> ${a.name}</label>`).join('');
+
+        // ブラウザのフォーム復元による意図しないチェック状態を明示的に解除
+        document.querySelectorAll('input[name="def-entrance"], input[name="def-loop"], input[name="def-exit"]').forEach(cb => {
+            cb.checked = false;
+        });
     }
 
     // Whisperの return_timestamps 結果（chunks）を使って実際の音声タイミングにぴったり合わせるヘルパー
@@ -450,9 +457,9 @@
     }
 
     function getDefaultStyle() {
-        const entrances = Array.from(document.querySelectorAll('input[name="def-entrance"]:checked')).map(cb => cb.value);
-        const loops = Array.from(document.querySelectorAll('input[name="def-loop"]:checked')).map(cb => cb.value);
-        const exits = Array.from(document.querySelectorAll('input[name="def-exit"]:checked')).map(cb => cb.value);
+        const entrances = Array.from(ui.defEntranceCheckboxes.querySelectorAll('input[type="checkbox"]:checked')).map(cb => cb.value);
+        const loops = Array.from(ui.defLoopCheckboxes.querySelectorAll('input[type="checkbox"]:checked')).map(cb => cb.value);
+        const exits = Array.from(ui.defExitCheckboxes.querySelectorAll('input[type="checkbox"]:checked')).map(cb => cb.value);
 
         return {
             font: ui.defFont.value,
@@ -478,6 +485,15 @@
         };
     }
 
+    function cloneStyle(style) {
+        return {
+            ...style,
+            entrances: Array.isArray(style.entrances) ? [...style.entrances] : [],
+            loops: Array.isArray(style.loops) ? [...style.loops] : [],
+            exits: Array.isArray(style.exits) ? [...style.exits] : []
+        };
+    }
+
     // 【軽量化①】ファイル選択時は重い音声デコードを一切行わず、URL参照のみ行う
     let mediaUrl = null;
     ui.mediaInput.addEventListener('change', (e) => {
@@ -499,13 +515,29 @@
                 ui.canvas.height = 1080;
             }
             ui.seekSlider.max = ui.mediaPlayer.duration;
+            ui.timeDisplay.innerText = `0.0s / ${(ui.mediaPlayer.duration || 0).toFixed(1)}s`;
             ui.exportBtn.disabled = false;
         };
     });
 
+    function updateTimeDisplay(time) {
+        const current = (time || 0).toFixed(1);
+        const total = (ui.mediaPlayer.duration || 0).toFixed(1);
+        ui.timeDisplay.innerText = `${current}s / ${total}s`;
+    }
+
     ui.playBtn.addEventListener('click', () => { ui.mediaPlayer.paused ? ui.mediaPlayer.play() : ui.mediaPlayer.pause(); });
-    ui.mediaPlayer.addEventListener('timeupdate', () => { if(!isExporting) ui.seekSlider.value = ui.mediaPlayer.currentTime; });
-    ui.seekSlider.addEventListener('input', (e) => { ui.mediaPlayer.currentTime = parseFloat(e.target.value); });
+    ui.mediaPlayer.addEventListener('timeupdate', () => {
+        if(!isExporting) {
+            ui.seekSlider.value = ui.mediaPlayer.currentTime;
+            updateTimeDisplay(ui.mediaPlayer.currentTime);
+        }
+    });
+    ui.seekSlider.addEventListener('input', (e) => {
+        const val = parseFloat(e.target.value);
+        ui.mediaPlayer.currentTime = val;
+        updateTimeDisplay(val);
+    });
 
     // 【軽量化②】音声の切り出しコピー(slice)を廃止し、開始・終了のインデックス(数値)だけを返す
     // 適応型無音検出＋最大チャンク長制限で、BGMがある動画でも細かく区切る
@@ -730,7 +762,7 @@
                             end: item.end,
                             text: item.text,
                             override: false,
-                            style: { ...defaultStyleSnapshot }
+                            style: cloneStyle(defaultStyleSnapshot)
                         });
                     }
                     // 1区間解析するごとに画面リストへリアルタイム反映
@@ -905,14 +937,14 @@
 
     window.toggleOverride = (id, checked) => {
         const b = blocks.find(x => x.id === id);
-        if(b) { b.override = checked; if(checked) b.style = {...getDefaultStyle()}; renderBlocksUI(); }
+        if(b) { b.override = checked; if(checked) b.style = cloneStyle(getDefaultStyle()); renderBlocksUI(); }
     };
     window.deleteBlock = (id) => { blocks = blocks.filter(x => x.id !== id); renderBlocksUI(); };
-    window.seekTo = (time) => { ui.mediaPlayer.currentTime = time; ui.mediaPlayer.play(); };
+    window.seekTo = (time) => { ui.mediaPlayer.currentTime = time; updateTimeDisplay(time); ui.mediaPlayer.play(); };
 
     ui.addBlockBtn.addEventListener('click', () => {
         const lastEnd = blocks.length > 0 ? blocks[blocks.length-1].end : 0;
-        blocks.push({ id: blockIdCounter++, start: lastEnd + 0.1, end: lastEnd + 3.1, text: "新規テロップ", override: false, style: {...getDefaultStyle()} });
+        blocks.push({ id: blockIdCounter++, start: lastEnd + 0.1, end: lastEnd + 3.1, text: "新規テロップ", override: false, style: cloneStyle(getDefaultStyle()) });
         renderBlocksUI();
     });
 
@@ -1107,7 +1139,9 @@
 
     function previewLoop() {
         if (!isExporting) {
-            renderFrameAt(ui.mediaPlayer.currentTime);
+            const t = ui.mediaPlayer.currentTime;
+            renderFrameAt(t);
+            updateTimeDisplay(t);
         }
         requestAnimationFrame(previewLoop);
     }
