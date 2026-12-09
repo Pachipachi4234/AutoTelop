@@ -162,8 +162,8 @@
 
             <!-- ③ 爆速書き出し -->
             <div class="panel p-4">
-                <h2 class="text-lg font-bold mb-2 text-[#79c0ff]">③ 合成動画の爆速書き出し</h2>
-                <p class="text-xs text-gray-400 mb-3">等倍再生を待たず、WebCodecsで映像・テロップ・音声を一気に合成出力します。</p>
+                <h2 class="text-lg font-bold mb-2 text-[#79c0ff]">③ 合成動画の書き出し</h2>
+                <p class="text-xs text-gray-400 mb-3">高速なWebCodecs方式、または等倍再生しながら録画する安定方式でMP4を書き出します。</p>
                 <div class="mb-3">
                     <label class="block text-xs mb-1 text-gray-300">出力フレームレート (FPS)</label>
                     <select id="exportFps" class="input-ui !py-1 text-xs">
@@ -172,9 +172,17 @@
                         <option value="60">60 FPS（ぬるぬる高画質）</option>
                     </select>
                 </div>
-                <button id="exportBtn" class="bg-[#8957e5] hover:bg-[#9d6cfa] text-white px-4 py-3 rounded-md font-bold w-full transition disabled:opacity-50" disabled>
-                    ⚡ WebCodecsで爆速MP4書き出し
-                </button>
+                <div class="space-y-2">
+                    <button id="exportBtn" class="bg-[#8957e5] hover:bg-[#9d6cfa] text-white px-4 py-3 rounded-md font-bold w-full transition disabled:opacity-50" disabled>
+                        ⚡ WebCodecsで爆速MP4書き出し
+                    </button>
+                    <button id="recordExportBtn" class="bg-[#1f6feb] hover:bg-[#388bfd] text-white px-4 py-2.5 rounded-md font-bold w-full text-sm transition disabled:opacity-50" disabled>
+                        🎬 再生録画でMP4書き出し（等倍・安定方式）
+                    </button>
+                    <button id="stopRecordBtn" class="bg-[#da3633] hover:bg-[#f85149] text-white px-4 py-2 rounded-md font-bold w-full text-xs hidden transition">
+                        ⏹ 録画を停止して保存
+                    </button>
+                </div>
                 <div id="exportProgressWrap" class="hidden mt-3">
                     <div class="w-full bg-[#010409] rounded-full h-2.5 border border-[#30363d] overflow-hidden">
                         <div id="exportProgressBar" class="bg-[#8957e5] h-2.5 transition-all duration-75" style="width: 0%"></div>
@@ -354,6 +362,11 @@
     let styleTemplates = [];
     let templateIdCounter = 0;
     let isExporting = false;
+    let isRecordingExport = false;
+    let activeMediaRecorder = null;
+    let sharedAudioCtx = null;
+    let sharedMediaSourceNode = null;
+    let sharedAudioDestNode = null;
     let hasVideoTrack = false;
 
     const ui = {
@@ -398,6 +411,8 @@
         aiStatus: document.getElementById('aiStatus'),
         exportFps: document.getElementById('exportFps'),
         exportBtn: document.getElementById('exportBtn'),
+        recordExportBtn: document.getElementById('recordExportBtn'),
+        stopRecordBtn: document.getElementById('stopRecordBtn'),
         exportProgressWrap: document.getElementById('exportProgressWrap'),
         exportProgressBar: document.getElementById('exportProgressBar'),
         exportProgressText: document.getElementById('exportProgressText'),
@@ -766,6 +781,7 @@
             ui.seekSlider.max = ui.mediaPlayer.duration;
             ui.timeDisplay.innerText = `0.0s / ${(ui.mediaPlayer.duration || 0).toFixed(1)}s`;
             ui.exportBtn.disabled = false;
+            ui.recordExportBtn.disabled = false;
         };
     });
 
@@ -775,7 +791,10 @@
         ui.timeDisplay.innerText = `${current}s / ${total}s`;
     }
 
-    ui.playBtn.addEventListener('click', () => { ui.mediaPlayer.paused ? ui.mediaPlayer.play() : ui.mediaPlayer.pause(); });
+    ui.playBtn.addEventListener('click', () => {
+        if (isRecordingExport) return;
+        ui.mediaPlayer.paused ? ui.mediaPlayer.play() : ui.mediaPlayer.pause();
+    });
     ui.mediaPlayer.addEventListener('timeupdate', () => {
         if(!isExporting) {
             ui.seekSlider.value = ui.mediaPlayer.currentTime;
@@ -783,6 +802,7 @@
         }
     });
     ui.seekSlider.addEventListener('input', (e) => {
+        if (isRecordingExport) return;
         const val = parseFloat(e.target.value);
         ui.mediaPlayer.currentTime = val;
         updateTimeDisplay(val);
@@ -1373,6 +1393,8 @@
     }
     previewLoop();
 
+    // 再生録画処理は後段の単一ハンドラーに集約（重複登録を防止）
+
     function seekVideoExact(video, time) {
         return new Promise((resolve) => {
             if (!hasVideoTrack || Math.abs(video.currentTime - time) < 0.001) {
@@ -1422,6 +1444,7 @@
         isExporting = true;
         ui.mediaPlayer.pause();
         ui.exportBtn.disabled = true;
+        ui.recordExportBtn.disabled = true;
         ui.exportBtn.innerText = "⚡ WebCodecs 爆速エンコード中...";
         ui.exportProgressBar.style.width = '0%';
 
@@ -1583,7 +1606,184 @@
             try { if (audioEncoder && audioEncoder.state !== 'closed') audioEncoder.close(); } catch (_) {}
             isExporting = false;
             ui.exportBtn.disabled = false;
+            ui.recordExportBtn.disabled = false;
             ui.exportBtn.innerText = "⚡ WebCodecsで爆速MP4書き出し";
+        }
+    });
+
+    // 🎬 再生しながらキャンバスと音声をリアルタイム録画してMP4書き出し
+    function getSupportedRecorderMimeType() {
+        const candidates = [
+            'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+            'video/mp4;codecs=avc1,mp4a.40.2',
+            'video/mp4;codecs=h264,aac',
+            'video/mp4',
+            'video/webm;codecs=vp9,opus',
+            'video/webm;codecs=vp8,opus',
+            'video/webm'
+        ];
+        for (const type of candidates) {
+            if (window.MediaRecorder && MediaRecorder.isTypeSupported(type)) {
+                return type;
+            }
+        }
+        return '';
+    }
+
+    function getMediaAudioStream() {
+        try {
+            if (!sharedAudioCtx) {
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                sharedAudioCtx = new AudioCtx();
+                sharedMediaSourceNode = sharedAudioCtx.createMediaElementSource(ui.mediaPlayer);
+                sharedAudioDestNode = sharedAudioCtx.createMediaStreamDestination();
+                sharedMediaSourceNode.connect(sharedAudioCtx.destination);
+                sharedMediaSourceNode.connect(sharedAudioDestNode);
+            }
+            if (sharedAudioCtx.state === 'suspended') {
+                sharedAudioCtx.resume();
+            }
+            return sharedAudioDestNode.stream;
+        } catch (err) {
+            console.warn('AudioContext capture fallback:', err);
+            if (typeof ui.mediaPlayer.captureStream === 'function') {
+                return ui.mediaPlayer.captureStream();
+            }
+            return null;
+        }
+    }
+
+    ui.stopRecordBtn.addEventListener('click', () => {
+        if (activeMediaRecorder && activeMediaRecorder.state !== 'inactive') {
+            ui.mediaPlayer.pause();
+            activeMediaRecorder.stop();
+        }
+    });
+
+    ui.recordExportBtn.addEventListener('click', async () => {
+        if (isExporting || isRecordingExport) return;
+        if (!ui.mediaPlayer.src || !ui.mediaInput.files.length) return;
+
+        if (!window.MediaRecorder) {
+            ui.exportProgressWrap.classList.remove('hidden');
+            ui.exportProgressText.innerText = '❌ このブラウザはMediaRecorder録画に対応していません。';
+            return;
+        }
+
+        const mimeType = getSupportedRecorderMimeType();
+        if (!mimeType) {
+            ui.exportProgressWrap.classList.remove('hidden');
+            ui.exportProgressText.innerText = '❌ 利用可能な録画フォーマットが見つかりませんでした。';
+            return;
+        }
+
+        isRecordingExport = true;
+        ui.exportBtn.disabled = true;
+        ui.recordExportBtn.disabled = true;
+        ui.recordExportBtn.innerText = "🔴 再生しながらMP4録画中...";
+        ui.stopRecordBtn.classList.remove('hidden');
+        ui.exportProgressWrap.classList.remove('hidden');
+        ui.exportProgressBar.style.width = '0%';
+        ui.exportProgressText.innerText = '録画準備中...';
+
+        const fps = parseInt(ui.exportFps.value, 10) || 30;
+        const duration = ui.mediaPlayer.duration || 0;
+        let progressInterval = null;
+
+        try {
+            if (document.fonts && document.fonts.ready) {
+                await document.fonts.ready;
+            }
+
+            // 再生位置を先頭（0.0秒）に戻す
+            ui.mediaPlayer.pause();
+            ui.mediaPlayer.currentTime = 0;
+            await new Promise((resolve) => {
+                if (Math.abs(ui.mediaPlayer.currentTime) < 0.05) {
+                    resolve();
+                    return;
+                }
+                const onSeeked = () => {
+                    ui.mediaPlayer.removeEventListener('seeked', onSeeked);
+                    resolve();
+                };
+                ui.mediaPlayer.addEventListener('seeked', onSeeked);
+            });
+
+            renderFrameAt(0);
+
+            const canvasStream = ui.canvas.captureStream(fps);
+            const audioStream = getMediaAudioStream();
+            const combinedTracks = [...canvasStream.getVideoTracks()];
+            if (audioStream) {
+                combinedTracks.push(...audioStream.getAudioTracks());
+            }
+            const combinedStream = new MediaStream(combinedTracks);
+
+            const recordedChunks = [];
+            const recorderOptions = {
+                mimeType,
+                videoBitsPerSecond: 6_000_000,
+                audioBitsPerSecond: 128_000
+            };
+
+            activeMediaRecorder = new MediaRecorder(combinedStream, recorderOptions);
+
+            activeMediaRecorder.ondataavailable = (ev) => {
+                if (ev.data && ev.data.size > 0) {
+                    recordedChunks.push(ev.data);
+                }
+            };
+
+            const recordingStoppedPromise = new Promise((resolve, reject) => {
+                activeMediaRecorder.onstop = () => resolve();
+                activeMediaRecorder.onerror = (ev) => reject(ev.error || new Error('録画中にエラーが発生しました'));
+            });
+
+            const onEnded = () => {
+                if (activeMediaRecorder && activeMediaRecorder.state !== 'inactive') {
+                    activeMediaRecorder.stop();
+                }
+            };
+            ui.mediaPlayer.addEventListener('ended', onEnded, { once: true });
+
+            activeMediaRecorder.start(250);
+            await ui.mediaPlayer.play();
+
+            progressInterval = setInterval(() => {
+                const cur = ui.mediaPlayer.currentTime || 0;
+                const pct = duration > 0 ? Math.min(99, Math.round((cur / duration) * 100)) : 0;
+                ui.exportProgressBar.style.width = `${pct}%`;
+                ui.exportProgressText.innerText = `🔴 録画中: ${pct}% (${cur.toFixed(1)}s / ${duration.toFixed(1)}s)`;
+            }, 100);
+
+            await recordingStoppedPromise;
+            ui.mediaPlayer.removeEventListener('ended', onEnded);
+
+            const isMp4 = mimeType.includes('mp4');
+            const outputBlob = new Blob(recordedChunks, { type: isMp4 ? 'video/mp4' : mimeType });
+            const url = URL.createObjectURL(outputBlob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = isMp4 ? 'autostudio_record.mp4' : 'autostudio_record.webm';
+            a.click();
+            URL.revokeObjectURL(url);
+
+            ui.exportProgressBar.style.width = '100%';
+            ui.exportProgressText.innerText = isMp4
+                ? '✅ 再生録画によるMP4書き出しが完了しました！'
+                : '✅ 再生録画が完了しました（ブラウザ仕様によりWebM形式で保存されました）';
+        } catch (err) {
+            console.error(err);
+            ui.exportProgressText.innerText = '❌ 録画書き出しエラー: ' + err.message;
+        } finally {
+            if (progressInterval) clearInterval(progressInterval);
+            isRecordingExport = false;
+            activeMediaRecorder = null;
+            ui.stopRecordBtn.classList.add('hidden');
+            ui.exportBtn.disabled = false;
+            ui.recordExportBtn.disabled = false;
+            ui.recordExportBtn.innerText = "🎬 再生録画でMP4書き出し（等倍・安定方式）";
         }
     });
 </script>
