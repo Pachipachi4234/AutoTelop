@@ -18,10 +18,28 @@
     </style>
 </head>
 <body class="min-h-screen p-6 space-y-6 max-w-6xl mx-auto">
-    <header class="border-b border-[#30363d] pb-4">
-        <h1 class="text-3xl font-bold text-[#58a6ff]">AutoStudio <span class="text-sm font-normal text-gray-400">by YuJitsu · Light Memory Edition</span></h1>
-        <p class="text-[#8b949e] mt-2">AIで自動文字起こしを行い、選べる15種類の多彩なアニメーション（登場・ループ・退場・重ねがけ対応）とWebCodecsで爆速MP4動画を書き出します。</p>
+    <header class="border-b border-[#30363d] pb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+            <h1 class="text-3xl font-bold text-[#58a6ff]">AutoStudio <span class="text-sm font-normal text-gray-400">by YuJitsu · Light Memory Edition</span></h1>
+            <p class="text-[#8b949e] mt-2 text-sm">AIで自動文字起こしを行い、選べる15種類の多彩なアニメーション（登場・ループ・退場・重ねがけ対応）とWebCodecsで爆速MP4動画を書き出します。</p>
+        </div>
+        <!-- プロジェクト保存・読み込み (.at) -->
+        <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <button id="saveProjectBtn" type="button" class="bg-[#21262d] hover:bg-[#30363d] text-[#c9d1d9] border border-[#30363d] px-3 py-2 rounded-md text-xs font-bold transition flex items-center gap-1.5">
+                💾 編集状況を保存 (.at)
+            </button>
+            <button id="loadProjectBtn" type="button" class="bg-[#21262d] hover:bg-[#30363d] text-[#79c0ff] border border-[#30363d] px-3 py-2 rounded-md text-xs font-bold transition flex items-center gap-1.5">
+                📂 編集状況を読込 (.at)
+            </button>
+            <input type="file" id="projectFileInput" accept=".at,application/json" class="hidden">
+        </div>
     </header>
+
+    <!-- 通知トースト/メッセージバー -->
+    <div id="projectToast" class="hidden bg-[#161b22] border border-[#58a6ff] text-[#79c0ff] px-4 py-2.5 rounded-lg text-xs font-bold flex items-center justify-between">
+        <span id="projectToastText"></span>
+        <button type="button" onclick="document.getElementById('projectToast').classList.add('hidden')" class="text-gray-400 hover:text-white ml-4">✕</button>
+    </div>
 
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <!-- 左カラム：設定とAI実行 -->
@@ -339,6 +357,12 @@
     let hasVideoTrack = false;
 
     const ui = {
+        saveProjectBtn: document.getElementById('saveProjectBtn'),
+        loadProjectBtn: document.getElementById('loadProjectBtn'),
+        projectFileInput: document.getElementById('projectFileInput'),
+        projectToast: document.getElementById('projectToast'),
+        projectToastText: document.getElementById('projectToastText'),
+
         defFont: document.getElementById('def-font'),
         defIntensity: document.getElementById('def-anim-intensity'),
         defDuration: document.getElementById('def-anim-duration'),
@@ -390,6 +414,19 @@
     const ctx = ui.canvas.getContext('2d');
     ui.canvas.width = 1920;
     ui.canvas.height = 1080;
+
+    let toastTimer = null;
+    function showProjectToast(msg, isError = false) {
+        ui.projectToastText.innerText = msg;
+        ui.projectToast.className = isError
+            ? "bg-[#161b22] border border-[#f85149] text-[#f85149] px-4 py-2.5 rounded-lg text-xs font-bold flex items-center justify-between"
+            : "bg-[#161b22] border border-[#58a6ff] text-[#79c0ff] px-4 py-2.5 rounded-lg text-xs font-bold flex items-center justify-between";
+        ui.projectToast.classList.remove('hidden');
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+            ui.projectToast.classList.add('hidden');
+        }, 5000);
+    }
 
     function initDefaultCheckboxes() {
         ui.defEntranceCheckboxes.innerHTML = ENTRANCE_ANIMS.map(a => `<label class="flex items-center gap-1 text-[11px]"><input type="checkbox" name="def-entrance" value="${a.id}" autocomplete="off"> ${a.name}</label>`).join('');
@@ -501,6 +538,44 @@
         };
     }
 
+    function applyStyleToDefaultUI(style) {
+        if (!style) return;
+        ui.defFont.value = style.font || "'Noto Sans JP', sans-serif";
+        ui.defIntensity.value = style.intensity ?? 1.0;
+        ui.defIntVal.innerText = ui.defIntensity.value;
+        ui.defDuration.value = style.duration ?? 0.5;
+        ui.defDurVal.innerText = ui.defDuration.value;
+
+        const entrances = Array.isArray(style.entrances) ? style.entrances : [];
+        const loops = Array.isArray(style.loops) ? style.loops : [];
+        const exits = Array.isArray(style.exits) ? style.exits : [];
+
+        ui.defEntranceCheckboxes.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+            cb.checked = entrances.includes(cb.value);
+        });
+        ui.defLoopCheckboxes.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+            cb.checked = loops.includes(cb.value);
+        });
+        ui.defExitCheckboxes.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+            cb.checked = exits.includes(cb.value);
+        });
+
+        ui.defBold.checked = style.bold !== undefined ? !!style.bold : true;
+        ui.defItalic.checked = !!style.italic;
+        ui.defUnderline.checked = !!style.underline;
+        ui.defStrikethrough.checked = !!style.strikethrough;
+        ui.defColor.value = style.color || '#ffffff';
+        ui.defSize.value = style.size ?? 60;
+        ui.defStrokeColor.value = style.strokeColor || '#000000';
+        ui.defStrokeWidth.value = style.strokeWidth ?? 6;
+        ui.defOuterStrokeColor.value = style.outerStrokeColor || '#ff0000';
+        ui.defOuterStrokeWidth.value = style.outerStrokeWidth ?? 4;
+        ui.defShadowColor.value = style.shadowColor || '#000000';
+        ui.defShadowBlur.value = style.shadowBlur ?? 0;
+        ui.defX.value = style.x ?? 50;
+        ui.defY.value = style.y ?? 88;
+    }
+
     function cloneStyle(style) {
         return {
             ...style,
@@ -509,6 +584,119 @@
             exits: Array.isArray(style.exits) ? [...style.exits] : []
         };
     }
+
+    // .at プロジェクト保存処理
+    ui.saveProjectBtn.addEventListener('click', () => {
+        try {
+            const mediaFileName = ui.mediaInput.files && ui.mediaInput.files[0] ? ui.mediaInput.files[0].name : '';
+            const projectData = {
+                format: 'AutoStudioProject',
+                version: 1,
+                savedAt: new Date().toISOString(),
+                mediaFileName,
+                exportFps: ui.exportFps.value,
+                defaultStyle: getDefaultStyle(),
+                templates: styleTemplates.map(t => ({
+                    id: t.id,
+                    name: t.name,
+                    style: cloneStyle(t.style)
+                })),
+                blocks: blocks.map(b => ({
+                    id: b.id,
+                    start: b.start,
+                    end: b.end,
+                    text: b.text,
+                    override: !!b.override,
+                    style: cloneStyle(b.style)
+                }))
+            };
+
+            const jsonStr = JSON.stringify(projectData, null, 2);
+            const blob = new Blob([jsonStr], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            const baseName = mediaFileName ? mediaFileName.replace(/\.[^/.]+$/, '') : 'autostudio_project';
+            a.href = url;
+            a.download = `${baseName}.at`;
+            a.click();
+            URL.revokeObjectURL(url);
+
+            showProjectToast(`✅ 編集状況を「${baseName}.at」として保存しました（${blocks.length}ブロック）`);
+        } catch (err) {
+            console.error(err);
+            showProjectToast('❌ 保存エラー: ' + err.message, true);
+        }
+    });
+
+    // .at プロジェクト読み込み処理
+    ui.loadProjectBtn.addEventListener('click', () => {
+        ui.projectFileInput.value = '';
+        ui.projectFileInput.click();
+    });
+
+    ui.projectFileInput.addEventListener('change', async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+
+        try {
+            const text = await file.text();
+            const data = JSON.parse(text);
+
+            if (!data || !Array.isArray(data.blocks)) {
+                throw new Error('無効な .at ファイル形式です。');
+            }
+
+            if (data.exportFps) {
+                ui.exportFps.value = String(data.exportFps);
+            }
+
+            if (data.defaultStyle) {
+                applyStyleToDefaultUI(data.defaultStyle);
+            }
+
+            if (Array.isArray(data.templates)) {
+                styleTemplates = data.templates.map((t, i) => ({
+                    id: typeof t.id === 'number' ? t.id : i,
+                    name: String(t.name || `テンプレート ${i + 1}`),
+                    style: cloneStyle(t.style || getDefaultStyle())
+                }));
+                templateIdCounter = styleTemplates.reduce((max, t) => Math.max(max, t.id + 1), 0);
+            } else {
+                styleTemplates = [];
+                templateIdCounter = 0;
+            }
+            renderTemplateListUI();
+
+            blocks = data.blocks.map((b, i) => {
+                const st = cloneStyle(b.style || getDefaultStyle());
+                ensureFontLoaded(st.font, st.bold ? 'bold' : 'normal', st.italic, st.size);
+                return {
+                    id: typeof b.id === 'number' ? b.id : i,
+                    start: typeof b.start === 'number' ? b.start : parseFloat(b.start) || 0,
+                    end: typeof b.end === 'number' ? b.end : parseFloat(b.end) || 3,
+                    text: String(b.text ?? ''),
+                    override: !!b.override,
+                    style: st
+                };
+            });
+            blockIdCounter = blocks.reduce((max, b) => Math.max(max, b.id + 1), 0);
+            renderBlocksUI();
+
+            // 動画がまだ読み込まれていない場合でもシークバーをブロック最大時間に合わせてプレビュー可能にする
+            if (!ui.mediaPlayer.src && blocks.length > 0) {
+                const maxEnd = blocks.reduce((m, b) => Math.max(m, b.end), 0);
+                ui.seekSlider.max = Math.max(10, Math.ceil(maxEnd));
+            }
+
+            const mediaNote = data.mediaFileName
+                ? `（元のメディア: ${data.mediaFileName} — 映像・音声を書き出す場合はファイルも選択してください）`
+                : '';
+            showProjectToast(`✅ 「${file.name}」を読み込みました（${blocks.length}ブロック復元）${mediaNote}`);
+        } catch (err) {
+            console.error(err);
+            showProjectToast('❌ 読み込みエラー: ' + err.message, true);
+        }
+    });
 
     function renderTemplateListUI() {
         if (styleTemplates.length === 0) {
@@ -601,9 +789,7 @@
     });
 
     // 【軽量化②】音声の切り出しコピー(slice)を廃止し、開始・終了のインデックス(数値)だけを返す
-    // 適応型無音検出＋最大チャンク長制限で、BGMがある動画でも細かく区切る
     function detectSpeechRanges(audioData, sampleRate = 16000) {
-        // 全体の音量分布から動的に無音しきい値を計算（BGMがあっても無音・息継ぎを検知）
         const step = Math.max(1, Math.floor(audioData.length / 10000));
         const samples = [];
         for (let i = 0; i < audioData.length; i += step) {
@@ -614,9 +800,9 @@
         const peakLevel = samples[Math.floor(samples.length * 0.90)] || 0.05;
         const silenceThresh = Math.max(0.012, Math.min(0.06, noiseFloor + (peakLevel - noiseFloor) * 0.18));
 
-        const minSilenceSamples = Math.floor(sampleRate * 0.25); // 0.25秒の息継ぎで分割
-        const softMaxSamples = sampleRate * 5; // 5秒を超えたら小さな無音でも分割
-        const hardMaxSamples = sampleRate * 10; // 最大10秒で強制分割
+        const minSilenceSamples = Math.floor(sampleRate * 0.25);
+        const softMaxSamples = sampleRate * 5;
+        const hardMaxSamples = sampleRate * 10;
         const ranges = [];
         let inSpeech = false;
         let speechStart = 0;
@@ -667,59 +853,6 @@
             });
         }
         return ranges;
-    }
-
-    // 認識された長文を1文ずつ（句読点や読点・長さ基準）に分割して時間を按分するヘルパー
-    function splitTextIntoSentences(text, startTime, endTime) {
-        if (!text) return [];
-        // 句点・感嘆符・疑問符、または読点で区切る
-        let rawParts = text
-            .replace(/([。！？!?]+)/g, '$1\n')
-            .split('\n')
-            .map(s => s.trim())
-            .filter(s => s.length > 0);
-
-        // 1文が長すぎる（24文字以上）場合は読点「、」やスペースでさらに分割
-        const sentences = [];
-        for (const part of rawParts) {
-            if (part.length > 24) {
-                const subParts = part
-                    .replace(/([、,]+)/g, '$1\n')
-                    .split('\n')
-                    .map(s => s.trim())
-                    .filter(s => s.length > 0);
-                sentences.push(...subParts);
-            } else {
-                sentences.push(part);
-            }
-        }
-
-        if (sentences.length <= 1) {
-            return [{ start: startTime, end: endTime, text: text.trim() }];
-        }
-
-        // 文字数の比率に応じて表示時間を自然に割り振る
-        const totalChars = sentences.reduce((sum, s) => sum + s.length, 0) || 1;
-        const totalDuration = Math.max(0.3, endTime - startTime);
-        let currentStart = startTime;
-        const result = [];
-
-        for (let i = 0; i < sentences.length; i++) {
-            const s = sentences[i];
-            const ratio = s.length / totalChars;
-            const segDur = (i === sentences.length - 1)
-                ? (endTime - currentStart)
-                : Math.max(0.2, totalDuration * ratio);
-            const currentEnd = Math.min(endTime, currentStart + segDur);
-
-            result.push({
-                start: currentStart,
-                end: currentEnd,
-                text: s
-            });
-            currentStart = currentEnd;
-        }
-        return result;
     }
 
     // メインスレッドに息継ぎさせてフリーズを防ぐヘルパー
@@ -773,7 +906,6 @@
             arrayBuffer = await file.arrayBuffer();
             audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
             
-            // 元のバイナリバッファを即座に解放
             arrayBuffer = null;
 
             audioData = audioBuffer.getChannelData(0);
@@ -804,7 +936,6 @@
                 ui.aiProgressBar.style.width = `${pct}%`;
                 ui.aiStatus.innerText = `✨ AI文字起こし中... (${idx + 1} / ${ranges.length} 区間)`;
 
-                // Workerへ所有権移動（Transferable）するために該当区間のみFloat32Arrayを作成
                 const chunkCopy = audioData.slice(r.startIdx, r.endIdx);
                 const whisperRes = await runWorkerTask(
                     { type: 'transcribe', id: idx, audioChunk: chunkCopy },
@@ -814,7 +945,6 @@
                 if (isAiCancelled) break;
 
                 if (whisperRes && (whisperRes.text || (whisperRes.chunks && whisperRes.chunks.length > 0))) {
-                    // Whisperの実際のタイムスタンプ（return_timestamps）を用いてブロック生成
                     const timedItems = buildBlocksFromWhisperResult(whisperRes, r.start, r.end);
                     for (const item of timedItems) {
                         blocks.push({
@@ -826,7 +956,6 @@
                             style: cloneStyle(defaultStyleSnapshot)
                         });
                     }
-                    // 1区間解析するごとに画面リストへリアルタイム反映
                     renderBlocksUI();
                 }
             }
@@ -847,7 +976,6 @@
                 ui.aiStatus.innerText = "❌ エラー: " + e.message;
             }
         } finally {
-            // 解析に使用した巨大な音声メモリを完全に解放
             audioData = null;
             audioBuffer = null;
             arrayBuffer = null;
@@ -1237,7 +1365,7 @@
 
     function previewLoop() {
         if (!isExporting) {
-            const t = ui.mediaPlayer.currentTime;
+            const t = ui.mediaPlayer.src ? ui.mediaPlayer.currentTime : parseFloat(ui.seekSlider.value) || 0;
             renderFrameAt(t);
             updateTimeDisplay(t);
         }
@@ -1395,7 +1523,6 @@
                 audioData.close();
             }
 
-            // 音声バッファを解放
             resampledBuffer = null;
 
             for (let f = 0; f < totalFrames; f++) {
